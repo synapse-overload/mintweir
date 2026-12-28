@@ -9,13 +9,10 @@ import click
 from click.core import ParameterSource
 import yaml
 
-from mintweir import (
-    proxy,
-    settings,
-    system_state,
-    telemetry_replay,
-    telemetry_report,
-)
+from mintweir.proxy import run as proxy
+from mintweir.proxy.telemetry import replay as telemetry_replay
+from mintweir.proxy.telemetry import report as telemetry_report
+from mintweir.shared import settings, system_state
 
 from .options import (
     FILE,

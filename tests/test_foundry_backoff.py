@@ -31,9 +31,8 @@ with patch.dict("os.environ", {"LITELLM_LOCAL_MODEL_COST_MAP": "True"}):
     )
     from litellm.types.router import RouterRateLimitError
 
-    from mintweir import foundry_backoff as backoff
-    from mintweir import foundry_budget, foundry_proxy_server
-    from mintweir.foundry_admission import AdmissionSettings
+    from mintweir.proxy.server import backoff, budget, main
+    from mintweir.proxy.server.admission import AdmissionSettings
 
 from tests.fakes import FakeClock, settle
 
@@ -120,7 +119,7 @@ class BackoffTestCase(unittest.IsolatedAsyncioTestCase):
 
     @override
     def setUp(self):
-        self.enterContext(patch.object(foundry_budget, "EXPIRY_GUARD_SECONDS", 0.0))
+        self.enterContext(patch.object(budget, "EXPIRY_GUARD_SECONDS", 0.0))
         self.clock = FakeClock(auto=self.auto_clock)
         # Byte estimates keep the arithmetic of these tests readable; the
         # tokenizer has its own tests.
@@ -2169,7 +2168,7 @@ class RouteLimitTests(unittest.IsolatedAsyncioTestCase):
 
 class ServerEntryPointTests(unittest.TestCase):
     def test_the_proxy_always_runs_one_worker(self):
-        single = foundry_proxy_server.single_worker_arguments
+        single = main.single_worker_arguments
         self.assertEqual(single(["--port", "1"]), ["--port", "1", "--num_workers", "1"])
         self.assertEqual(single(["--num_workers", "1"]), ["--num_workers", "1"])
         self.assertEqual(single(["--num_workers=1"]), ["--num_workers=1"])
@@ -2189,8 +2188,8 @@ class ServerEntryPointTests(unittest.TestCase):
         from litellm.proxy.proxy_cli import run_server
 
         def workers(arguments):
-            checked = foundry_proxy_server.single_worker_arguments(arguments)
-            foundry_proxy_server.check_single_worker(run_server, checked)
+            checked = main.single_worker_arguments(arguments)
+            main.check_single_worker(run_server, checked)
             context = run_server.make_context("litellm", [*checked])
             return context.params["num_workers"]
 
@@ -2220,7 +2219,7 @@ class ServerEntryPointTests(unittest.TestCase):
 
         # The second check stands on its own.
         with self.assertRaisesRegex(ValueError, "2 workers"):
-            foundry_proxy_server.check_single_worker(run_server, ["--num_workers=2"])
+            main.check_single_worker(run_server, ["--num_workers=2"])
 
 
 @contextmanager
@@ -2482,7 +2481,7 @@ class ProxyIntegrationTests(BackoffTestCase):
         app = proxy_server.app
         routes_before = list(app.router.routes)
         try:
-            foundry_proxy_server.install_status_route()
+            main.install_status_route()
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app), base_url="http://test"
             ) as client:
@@ -2490,13 +2489,13 @@ class ProxyIntegrationTests(BackoffTestCase):
                     app.dependency_overrides,
                     {user_api_key_auth: lambda: UserAPIKeyAuth()},
                 ):
-                    allowed = await client.get(foundry_proxy_server.STATUS_PATH)
+                    allowed = await client.get(main.STATUS_PATH)
 
                 def refuse():
                     raise HTTPException(401, "no key")
 
                 with patch.dict(app.dependency_overrides, {user_api_key_auth: refuse}):
-                    refused = await client.get(foundry_proxy_server.STATUS_PATH)
+                    refused = await client.get(main.STATUS_PATH)
         finally:
             app.router.routes[:] = routes_before
 

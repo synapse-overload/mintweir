@@ -12,21 +12,18 @@ from unittest import mock
 
 import yaml
 
-from mintweir import (
-    foundry_account,
-    foundry_capacity,
-    foundry_deploy,
-    foundry_deployments,
-    foundry_keys,
-    foundry_quotas,
-    paths,
-    private_files,
-)
-from mintweir import (
-    foundry_azure as transport,
-)
 from mintweir.cli import foundry as foundry_cli
-from mintweir.foundry_azure import FoundryError
+from mintweir.foundry import account as foundry_account
+from mintweir.foundry import azure as transport
+from mintweir.foundry import (
+    capacity,
+    keys,
+    quotas,
+)
+from mintweir.foundry import deploy as foundry_deploy
+from mintweir.foundry.azure import FoundryError
+from mintweir.proxy import config
+from mintweir.shared import paths, private_files
 
 SUB = "12345678-1234-1234-1234-123456789abc"
 OTHER_SUB = "01234567-1234-1234-1234-123456789abc"
@@ -372,7 +369,7 @@ class FoundryTests(unittest.TestCase):
     def test_max_quota_does_not_resize_existing_aliases(self):
         with (
             mock.patch.object(
-                foundry_capacity,
+                capacity,
                 "maximum_capacities",
                 return_value={"astra": 10},
             ),
@@ -468,7 +465,7 @@ class FoundryTests(unittest.TestCase):
         self.assertIn("extra: test-model", output)
         self.assertNotIn(KEYS["key1"], output)
 
-        path = foundry_deployments.snapshot_path(self.root, endpoint)
+        path = config.snapshot_path(self.root, endpoint)
         snapshot = path.read_bytes()
         rows = json.loads(snapshot)["deployments"]
 
@@ -593,7 +590,7 @@ class FoundryTests(unittest.TestCase):
                 transport, "request", side_effect=[account("other-account"), KEYS]
             ),
             mock.patch.object(
-                foundry_keys, "atomic_write", side_effect=OSError("test-private-error")
+                keys, "atomic_write", side_effect=OSError("test-private-error")
             ),
         ):
             self.path.with_name("foundry.lock").write_text("\n", encoding="utf-8")
@@ -653,11 +650,11 @@ class FoundryTests(unittest.TestCase):
             "api_key": KEYS["key2"],
         }
 
-        self.assertEqual(foundry_keys.local_slot(data, target, endpoint, KEYS), "key2")
+        self.assertEqual(keys.local_slot(data, target, endpoint, KEYS), "key2")
 
         data["endpoint"] = endpoint + ":8443"
 
-        self.assertIsNone(foundry_keys.local_slot(data, target, endpoint, KEYS))
+        self.assertIsNone(keys.local_slot(data, target, endpoint, KEYS))
 
     def test_rotation_changes_one_slot_and_stages_alternate_only_when_needed(self):
         for active in KEYS:
@@ -705,7 +702,7 @@ class FoundryTests(unittest.TestCase):
                     transport, "request", side_effect=[account(), KEYS]
                 ) as az,
                 mock.patch.object(
-                    foundry_keys, "atomic_write", side_effect=OSError("private error")
+                    keys, "atomic_write", side_effect=OSError("private error")
                 ) as save,
             ):
                 status, output = self.cli("rotate-key", "--slot", "key1", *flags)
@@ -720,7 +717,7 @@ class FoundryTests(unittest.TestCase):
         self.seed()
         self.path.with_name("foundry.lock").write_text("\n", encoding="utf-8")
         updated = dict(KEYS, key1="test-replacement")
-        write = foundry_keys.atomic_write
+        write = keys.atomic_write
 
         def fail_final(path, text, updated=updated):
             if json.loads(text)["api_key"] == updated["key1"]:
@@ -732,7 +729,7 @@ class FoundryTests(unittest.TestCase):
             mock.patch.object(
                 transport, "request", side_effect=[account(), KEYS, None, updated]
             ),
-            mock.patch.object(foundry_keys, "atomic_write", side_effect=fail_final),
+            mock.patch.object(keys, "atomic_write", side_effect=fail_final),
         ):
             status, output = self.cli("rotate-key", "--slot", "key1", "--yes")
 
@@ -768,7 +765,7 @@ class FoundryTests(unittest.TestCase):
         self.seed()
 
         with (
-            foundry_keys.credential_update(),
+            keys.credential_update(),
             mock.patch.object(transport, "request") as az,
         ):
             status, output = self.cli("rotate-key", "--slot", "key1", "--yes")
@@ -949,7 +946,7 @@ class FoundryTests(unittest.TestCase):
                 name = {"value": "OpenAI.Standard.gpt-x", "localizedValue": label}
                 quota = {"name": name, "limit": 5, "currentValue": 2}
 
-                row = foundry_quotas.quota_row("eastus", quota)
+                row = quotas.quota_row("eastus", quota)
 
                 expected = {
                     "Region": "eastus",
@@ -972,7 +969,7 @@ class FoundryTests(unittest.TestCase):
 
         for value, kind in cases:
             with self.subTest(value=value):
-                row = foundry_quotas.quota_row("eastus", {"name": {"value": value}})
+                row = quotas.quota_row("eastus", {"name": {"value": value}})
 
                 self.assertEqual(
                     (row["Model"], row["DeploymentType"]), ("(shared)", kind)
@@ -1270,7 +1267,7 @@ class PreflightDiagnosticsTests(unittest.TestCase):
             mock.patch.object(transport, "request", side_effect=azure or self.azure),
             self.assertRaises(FoundryError) as error,
         ):
-            foundry_capacity.maximum_capacities(SUB, "francecentral")
+            capacity.maximum_capacities(SUB, "francecentral")
         return str(error.exception)
 
     def test_exhausted_quota_names_the_models_and_suggests_a_quota_change(self):

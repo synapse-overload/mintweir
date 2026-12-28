@@ -7,11 +7,11 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from mintweir import paths
-from mintweir import telemetry_writer as writer
 from mintweir.cli import proxy as proxy_cli
-from mintweir.telemetry_replay import Request, simulate
-from mintweir.telemetry_report import Event, _budget, _summary, _timeline
+from mintweir.proxy.telemetry import writer
+from mintweir.proxy.telemetry.replay import Request, simulate
+from mintweir.proxy.telemetry.report import Event, _budget, _summary, _timeline
+from mintweir.shared import paths
 
 
 class ReportTests(unittest.TestCase):

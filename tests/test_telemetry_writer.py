@@ -15,9 +15,9 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
-from mintweir import paths
-from mintweir import telemetry_writer as writer
-from mintweir.foundry_outcomes import FailureClass, Outcome
+from mintweir.proxy.server.outcomes import FailureClass, Outcome
+from mintweir.proxy.telemetry import writer
+from mintweir.shared import paths
 
 
 class TelemetryTests(unittest.TestCase):
@@ -135,19 +135,20 @@ class TelemetryTests(unittest.TestCase):
         # A second signal comes at the worst moment: while the writer stops.
         code = """\
 import signal
-from mintweir import foundry_proxy_server, telemetry_writer
+from mintweir.proxy.server import main
+from mintweir.proxy.telemetry import writer
 
-stop = telemetry_writer.stop
+stop = writer.stop
 
 def interrupted_stop():
-    with telemetry_writer._lock:
+    with writer._lock:
         signal.raise_signal(signal.SIGTERM)
     stop()
 
-telemetry_writer.start()
-telemetry_writer.stop = interrupted_stop
-signal.signal(signal.SIGTERM, foundry_proxy_server.flush_telemetry)
-telemetry_writer.emit("request")
+writer.start()
+writer.stop = interrupted_stop
+signal.signal(signal.SIGTERM, main.flush_telemetry)
+writer.emit("request")
 signal.raise_signal(signal.SIGTERM)
 """
         environment = {**os.environ, paths.STATE_VARIABLE: str(self.root)}

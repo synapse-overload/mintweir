@@ -20,9 +20,11 @@ from azure.identity import (
 )
 import requests
 
-from mintweir import foundry_azure, foundry_login, paths
 from mintweir.cli import foundry as foundry_cli
-from mintweir.foundry_azure import FoundryError
+from mintweir.foundry import azure as foundry_azure
+from mintweir.foundry import login as foundry_login
+from mintweir.foundry.azure import FoundryError
+from mintweir.shared import paths
 
 SUB = "12345678-1234-1234-1234-123456789abc"
 GROUP = f"/subscriptions/{SUB}/resourceGroups/rg"

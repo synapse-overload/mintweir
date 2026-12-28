@@ -25,12 +25,12 @@ with patch.dict("os.environ", {"LITELLM_LOCAL_MODEL_COST_MAP": "True"}):
     from litellm.responses import streaming_iterator
     from litellm.router_python_host import PythonHost
 
-    from mintweir import foundry_backoff as backoff
-    from mintweir.foundry_admission import AdmissionSettings
-    from mintweir.foundry_outcomes import Seen
+    from mintweir.proxy.server import backoff
+    from mintweir.proxy.server.admission import AdmissionSettings
+    from mintweir.proxy.server.outcomes import Seen
 
-from mintweir import paths
-from mintweir.foundry_deployments import _route, load_policy
+from mintweir.proxy.config import _route, load_policy
+from mintweir.shared import paths
 from tests.fakes import FakeClock, until
 from tests.test_foundry_backoff import proxy_app, results
 

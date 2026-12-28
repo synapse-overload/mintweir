@@ -17,18 +17,13 @@ from typing import override
 import unittest
 from unittest import mock
 
-from mintweir import (
-    cli,
-    foundry_deployments,
-    foundry_setup,
-    paths,
-    private_files,
-    proxy,
-    settings,
-    system_service,
-    system_state,
-)
-from mintweir.foundry_azure import FoundryError
+from mintweir import cli
+from mintweir.foundry.azure import FoundryError
+from mintweir.proxy import config
+from mintweir.proxy import run as proxy
+from mintweir.proxy import service as system_service
+from mintweir.setup import command as foundry_setup
+from mintweir.shared import paths, private_files, settings, system_state
 
 PACKAGING = Path(__file__).resolve().parents[1] / "packaging" / "systemd"
 ENDPOINT = "https://my-foundry.openai.azure.com/openai/v1"
@@ -570,7 +565,7 @@ class PackagedFileTests(unittest.TestCase):
         for script in ("postinstall", "preremove", "postremove"):
             path = PACKAGING.parent / "scripts" / f"{script}.sh"
             expected = {
-                "postinstall": "-m mintweir.system_service",
+                "postinstall": "-m mintweir.proxy.service",
                 "preremove": f"{system_state.SERVICE} {system_service.SOCKET}",
                 "postremove": system_service.PORT_FILE.parent.as_posix(),
             }
@@ -597,7 +592,7 @@ class PackagedFileTests(unittest.TestCase):
         (python,) = re.findall(r'(?m)^PYTHON = "(.+)"$', build)
         self.assertIn(f'requires-python = ">={python},', project)
         self.assertIn('exclude-dependencies = ["litellm-enterprise"', project)
-        self.assertIn(f'{{"schema": {foundry_deployments.SNAPSHOT_SCHEMA},', install)
+        self.assertIn(f'{{"schema": {config.SNAPSHOT_SCHEMA},', install)
 
     def test_a_release_of_the_proxy_alone_keeps_the_runtime(self):
         path = PACKAGING.parent / "build.py"

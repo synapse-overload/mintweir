@@ -16,20 +16,17 @@ from prompt_toolkit.application import Application, create_app_session
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 
-from mintweir import (
-    foundry_account,
-    foundry_azure,
-    foundry_deployments,
-    foundry_firewall,
-    foundry_login,
-    foundry_setup,
-    paths,
-    proxy,
-    settings,
-)
 from mintweir.cli import foundry as foundry_cli
 from mintweir.cli import proxy as proxy_cli
-from mintweir.foundry_azure import FoundryError
+from mintweir.foundry import account as foundry_account
+from mintweir.foundry import azure
+from mintweir.foundry import firewall as foundry_firewall
+from mintweir.foundry import login as foundry_login
+from mintweir.foundry.azure import FoundryError
+from mintweir.proxy import config as foundry_deployments
+from mintweir.proxy import run as proxy
+from mintweir.setup import command
+from mintweir.shared import paths, settings
 
 SUB = "12345678-1234-1234-1234-123456789abc"
 OTHER_SUB = "01234567-1234-1234-1234-123456789abc"
@@ -133,13 +130,9 @@ class SetupTestCase(unittest.TestCase):
             mock.patch.object(paths, "state_root", return_value=self.state)
         )
         self.azure = FakeAzure()
+        self.enterContext(mock.patch.object(azure, "request", side_effect=self.azure))
         self.enterContext(
-            mock.patch.object(foundry_azure, "request", side_effect=self.azure)
-        )
-        self.enterContext(
-            mock.patch.object(
-                foundry_azure, "egress_ip", side_effect=lambda value=None: MY_IP
-            )
+            mock.patch.object(azure, "egress_ip", side_effect=lambda value=None: MY_IP)
         )
         self.port = free_port()
 
@@ -387,7 +380,7 @@ class ScreenTests(SetupTestCase):
         terminal = mock.Mock(isatty=lambda: True)
         with (
             mock.patch.object(
-                foundry_setup, "sys", mock.Mock(stdin=terminal, stdout=terminal)
+                command, "sys", mock.Mock(stdin=terminal, stdout=terminal)
             ),
             mock.patch.object(Application, "run", answer_and_run),
             create_pipe_input() as pipe,
@@ -487,7 +480,7 @@ class ScreenTests(SetupTestCase):
     def test_an_unknown_public_address_skips_the_firewall(self):
         refused = FoundryError("offline")
 
-        with mock.patch.object(foundry_azure, "egress_ip", side_effect=refused):
+        with mock.patch.object(azure, "egress_ip", side_effect=refused):
             status, output = self.press([PICK, PICK, self.type_port, ENTER])
 
         self.assertEqual(status, 0, output)

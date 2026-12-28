@@ -12,8 +12,8 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 with patch.dict("os.environ", {"LITELLM_LOCAL_MODEL_COST_MAP": "True"}):
-    from mintweir import foundry_backoff as backoff
-    from mintweir.foundry_admission import AdmissionSettings
+    from mintweir.proxy.server import backoff
+    from mintweir.proxy.server.admission import AdmissionSettings
 
 from tests.fakes import FakeClock, settle, until
 

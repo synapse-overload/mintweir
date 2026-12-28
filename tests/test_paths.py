@@ -11,14 +11,15 @@ from typing import override
 import unittest
 from unittest.mock import patch
 
-from mintweir import paths, proxy
 from mintweir.cli import foundry as foundry_cli
 from mintweir.cli import proxy as proxy_cli
+from mintweir.proxy import run
+from mintweir.shared import paths
 
 
 class BundledFileTests(unittest.TestCase):
     def test_files_ship_inside_the_package(self):
-        package = Path(paths.__file__).resolve().parent
+        package = Path(paths.__file__).resolve().parents[1]
 
         for path in (paths.TEMPLATE, paths.MODELS, paths.POLICY):
             with self.subTest(path.name):
@@ -37,7 +38,7 @@ class BundledFileTests(unittest.TestCase):
 class InstalledCopyTests(unittest.TestCase):
     def test_no_message_tells_the_user_to_run_uv(self):
         """An installed copy has its commands on PATH, but no uv project."""
-        package = Path(paths.__file__).resolve().parent
+        package = Path(paths.__file__).resolve().parents[1]
 
         for module in sorted(package.rglob("*.py")):
             with self.subTest(module.name):
@@ -150,7 +151,7 @@ class SettingsTests(unittest.TestCase):
         os.environ[paths.STATE_VARIABLE] = str(self.root / "variable")
         chosen = self.root / "flag"
 
-        with patch.object(proxy, "start", return_value=0):
+        with patch.object(run, "start", return_value=0):
             status = proxy_cli.main(
                 ["start", "--port", "4000", "--state-dir", f"{chosen}"]
             )

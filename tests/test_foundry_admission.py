@@ -4,16 +4,16 @@ from typing import Any, override
 import unittest
 from unittest.mock import patch
 
-from mintweir import foundry_admission as admission
-from mintweir import foundry_budget
-from mintweir.foundry_admission import (
+from mintweir.proxy.server import admission
+from mintweir.proxy.server import budget as foundry_budget
+from mintweir.proxy.server.admission import (
     AdmissionController,
     AdmissionRejected,
     AdmissionSettings,
     settings_for,
 )
-from mintweir.foundry_estimate import Estimate
-from mintweir.foundry_ratelimit import RateLimitHeaders
+from mintweir.proxy.server.estimate import Estimate
+from mintweir.proxy.server.ratelimit import RateLimitHeaders
 from tests.fakes import FakeClock, settle
 
 

@@ -12,7 +12,7 @@ import httpx
 from starlette.requests import Request
 import uvicorn
 
-from mintweir import foundry_client_routes, foundry_proxy_server
+from mintweir.proxy.server import client_routes, main
 from tests.test_foundry_websockets import AZURE_KEY, PROXY_KEY, OriginCase, ProxyServer
 
 
@@ -28,18 +28,18 @@ class MiddlewareTests(unittest.IsolatedAsyncioTestCase):
         async def any_route(request: Request):
             self.reached.append((request.method, request.url.path))
 
-        foundry_client_routes.install(app)
+        client_routes.install(app)
         self.client = httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://test"
         )
         self.addAsyncCleanup(self.client.aclose)
 
     async def test_the_routes_of_the_clients_are_served(self):
-        for method, path in foundry_client_routes.CLIENT_ROUTES:
+        for method, path in client_routes.CLIENT_ROUTES:
             reply = await self.client.request(method, path, params={"any": "query"})
             self.assertEqual(reply.status_code, 200, path)
 
-        self.assertEqual(set(self.reached), foundry_client_routes.CLIENT_ROUTES)
+        self.assertEqual(set(self.reached), client_routes.CLIENT_ROUTES)
 
     async def test_every_other_route_method_or_spelling_is_refused(self):
         refused = (
@@ -89,9 +89,9 @@ class ListenerTests(unittest.TestCase):
 
         inherited = self.enterContext(socket.create_server(("127.0.0.1", 0)))
         descriptor = os.dup(inherited.fileno())
-        os.environ[foundry_proxy_server.LISTENER_VARIABLE] = str(descriptor)
+        os.environ[main.LISTENER_VARIABLE] = str(descriptor)
         with patch.object(uvicorn.Server, "run", run):
-            foundry_proxy_server.serve_inherited_listener()
+            main.serve_inherited_listener()
             uvicorn.Server(uvicorn.Config("unused")).run()
 
         (listener,) = used
@@ -100,13 +100,13 @@ class ListenerTests(unittest.TestCase):
         # asyncio sends small replies at once only on a socket of this family.
         self.assertEqual(listener.family, socket.AF_INET)
         self.assertFalse(listener.get_inheritable())
-        self.assertNotIn(foundry_proxy_server.LISTENER_VARIABLE, os.environ)
+        self.assertNotIn(main.LISTENER_VARIABLE, os.environ)
 
     def test_without_one_the_server_opens_its_own(self):
-        os.environ.pop(foundry_proxy_server.LISTENER_VARIABLE, None)
+        os.environ.pop(main.LISTENER_VARIABLE, None)
         before = uvicorn.Server.run
 
-        foundry_proxy_server.serve_inherited_listener()
+        main.serve_inherited_listener()
 
         self.assertIs(uvicorn.Server.run, before)
 
@@ -114,12 +114,12 @@ class ListenerTests(unittest.TestCase):
         def changed(self):
             raise AssertionError("never called")
 
-        os.environ[foundry_proxy_server.LISTENER_VARIABLE] = "0"
+        os.environ[main.LISTENER_VARIABLE] = "0"
         with (
             patch.object(uvicorn.Server, "run", changed),
             self.assertRaisesRegex(RuntimeError, "uvicorn changed"),
         ):
-            foundry_proxy_server.serve_inherited_listener()
+            main.serve_inherited_listener()
 
 
 class ServerTests(OriginCase):

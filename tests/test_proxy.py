@@ -17,18 +17,15 @@ from unittest.mock import Mock, patch
 
 import yaml
 
-from mintweir import (
-    foundry_account,
-    foundry_deployments,
-    foundry_proxy_server,
-    paths,
-    proxy,
-    proxy_codex,
-    settings,
-)
 from mintweir.cli import proxy as proxy_cli
-from mintweir.foundry_azure import FoundryError
-from mintweir.foundry_models import pinned_models
+from mintweir.foundry import account
+from mintweir.foundry.azure import FoundryError
+from mintweir.proxy import config as foundry_deployments
+from mintweir.proxy import run as proxy
+from mintweir.proxy.clients import codex
+from mintweir.proxy.server import main
+from mintweir.shared import paths, settings
+from mintweir.shared.models import pinned_models
 
 
 def deployment(
@@ -368,7 +365,7 @@ class ProxyTests(unittest.TestCase):
         return home / "foundry.config.toml", home / "foundry.models.json"
 
     @unittest.skipIf(os.name == "nt", "symbolic links need privileges on Windows")
-    @patch.object(proxy_codex, "_bundled_models", return_value={})
+    @patch.object(codex, "_bundled_models", return_value={})
     def test_codex_follows_a_linked_home_but_refuses_linked_files(self, _):
         real = self.directory.resolve() / "dotfiles" / "codex"
         real.mkdir(parents=True)
@@ -392,7 +389,7 @@ class ProxyTests(unittest.TestCase):
         self.assertIn("Refusing symbolic link", self.stderr.getvalue())
         self.assertEqual((profile.read_bytes(), moved.read_bytes()), before)
 
-    @patch.object(proxy_codex, "_bundled_models", return_value={})
+    @patch.object(codex, "_bundled_models", return_value={})
     def test_configure_reads_an_existing_proxy_key_from_any_directory(self, _):
         profile, _catalog = self.codex_files()
         self.seed_catalog(deployment("astra"))
@@ -411,7 +408,7 @@ class ProxyTests(unittest.TestCase):
                 )
 
         auth = tomllib.loads(profile.read_text(encoding="utf-8"))["model_providers"][
-            proxy_codex.PROVIDER
+            codex.PROVIDER
         ]["auth"]
         codex_output = subprocess.check_output(
             [auth["command"], *auth["args"]], cwd=self.directory / "session", text=True
@@ -426,7 +423,7 @@ class ProxyTests(unittest.TestCase):
         self.assertEqual(copilot_output.strip(), token)
         self.assertFalse(self.key.exists())
 
-    @patch.object(proxy_codex, "_bundled_models", return_value={})
+    @patch.object(codex, "_bundled_models", return_value={})
     def test_configure_refuses_a_missing_existing_proxy_key(self, _):
         profile, catalog = self.codex_files()
         self.seed_catalog(deployment("astra"))
@@ -502,13 +499,13 @@ class ProxyTests(unittest.TestCase):
         self.assertEqual(entries[2]["supported_reasoning_levels"], [])
         self.assertIn("basic settings for unknown", self.stderr.getvalue())
 
-    @patch.object(proxy_codex, "_bundled_models", return_value={})
+    @patch.object(codex, "_bundled_models", return_value={})
     def test_codex_refresh_preserves_a_live_default_and_removes_retired_routes(self, _):
         profile, catalog = self.codex_files()
         self.seed_catalog(deployment("astra"), deployment("terra"))
         args = ["configure", "--client", "codex"]
         self.assertEqual(proxy_cli.main([*args, "--default-model", "terra"]), 0)
-        with patch.object(proxy_codex, "atomic_write") as write:
+        with patch.object(codex, "atomic_write") as write:
             self.assertEqual(proxy_cli.main(args), 0)
             write.assert_not_called()
 
@@ -530,7 +527,7 @@ class ProxyTests(unittest.TestCase):
             tomllib.loads(profile.read_text(encoding="utf-8"))["model"], "sol"
         )
 
-    @patch.object(proxy_codex, "_bundled_models", return_value={})
+    @patch.object(codex, "_bundled_models", return_value={})
     def test_codex_keeps_picker_and_project_settings_when_the_port_changes(self, _):
         profile, _catalog = self.codex_files()
         self.seed_catalog(deployment("astra"), deployment("terra"))
@@ -549,7 +546,7 @@ class ProxyTests(unittest.TestCase):
         self.assertIn(":4555/v1", updated)
         self.assertIn(settings, updated)
 
-    @patch.object(proxy_codex, "_bundled_models", return_value={})
+    @patch.object(codex, "_bundled_models", return_value={})
     def test_codex_refuses_edits_to_either_file(self, _):
         profile, catalog = self.codex_files()
         self.seed_catalog(deployment("astra"))
@@ -569,7 +566,7 @@ class ProxyTests(unittest.TestCase):
                 self.assertEqual((profile.read_bytes(), catalog.read_bytes()), before)
                 path.write_bytes(original)
 
-    @patch.object(proxy_codex, "_bundled_models", return_value={})
+    @patch.object(codex, "_bundled_models", return_value={})
     def test_codex_failed_profile_write_restores_the_previous_catalog(self, _):
         profile, catalog = self.codex_files()
         self.seed_catalog(deployment("astra"))
@@ -583,7 +580,7 @@ class ProxyTests(unittest.TestCase):
                 raise OSError("profile is read-only")
             proxy.atomic_write(path, text, replace=replace)
 
-        with patch.object(proxy_codex, "atomic_write", side_effect=write):
+        with patch.object(codex, "atomic_write", side_effect=write):
             self.assertEqual(proxy_cli.main(args), 1)
         self.assertEqual((profile.read_bytes(), catalog.read_bytes()), before)
 
@@ -658,7 +655,7 @@ class ProxyTests(unittest.TestCase):
                     with self.assertRaisesRegex(OSError, "Refusing symbolic link"):
                         proxy.azure_credentials()
                     with self.assertRaisesRegex(FoundryError, "is not a link"):
-                        foundry_account.read_json_credentials()
+                        account.read_json_credentials()
                 elsewhere.unlink(missing_ok=True)
 
     def test_unusable_credentials_are_refused_wherever_they_come_from(self):
@@ -751,9 +748,7 @@ class ProxyTests(unittest.TestCase):
 
     def assert_one_worker(self, arguments):
         """The real server's argument check accepts them and adds nothing."""
-        self.assertEqual(
-            foundry_proxy_server.single_worker_arguments(arguments), arguments
-        )
+        self.assertEqual(main.single_worker_arguments(arguments), arguments)
         self.assertEqual(arguments[arguments.index("--num_workers") + 1], "1")
 
     def test_bare_proxy_command_starts_with_default_settings(self):
@@ -916,7 +911,7 @@ class ProxyTests(unittest.TestCase):
 
         args, kwargs = run.call_args
 
-        self.assertEqual(args[0][1:3], ["-m", "mintweir.foundry_proxy_server"])
+        self.assertEqual(args[0][1:3], ["-m", "mintweir.proxy.server.main"])
         self.assert_one_worker(args[0][3:])
         self.assertEqual(args[0][-4:], ["--host", "127.0.0.1", "--port", "4012"])
         self.assertNotIn("fake-upstream", args[0])

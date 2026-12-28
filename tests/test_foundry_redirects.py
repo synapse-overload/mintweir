@@ -8,8 +8,8 @@ from unittest.mock import patch
 import httpx
 from httpx import _client
 
-from mintweir import foundry_redirects
-from mintweir.foundry_redirects import CREDENTIAL_HEADERS
+from mintweir.proxy.server import redirects
+from mintweir.proxy.server.redirects import CREDENTIAL_HEADERS
 from tests.test_foundry_routes import (
     ROUTES,
     LoopbackAzure,
@@ -50,7 +50,7 @@ class GuardTests(unittest.TestCase):
             patch.object(
                 _client.BaseClient,
                 "_redirect_headers",
-                foundry_redirects.guard(pristine()),
+                redirects.guard(pristine()),
             )
         )
         self.client = self.enterContext(httpx.Client(trust_env=False))
@@ -98,8 +98,8 @@ class GuardTests(unittest.TestCase):
         self.assertNotIn("api-key", headers)
 
     def test_guarding_twice_wraps_once(self):
-        once = foundry_redirects.guard(pristine())
-        self.assertIs(foundry_redirects.guard(once), once)
+        once = redirects.guard(pristine())
+        self.assertIs(redirects.guard(once), once)
         self.assertIs(once.__wrapped__, pristine())  # type: ignore[attr-defined]
 
 
@@ -111,9 +111,9 @@ class InstallTests(unittest.TestCase):
         )
 
     def test_install_guards_the_clients_and_is_idempotent(self):
-        foundry_redirects.install()
+        redirects.install()
         installed = _client.BaseClient._redirect_headers
-        foundry_redirects.install()
+        redirects.install()
         self.assertIs(_client.BaseClient._redirect_headers, installed)
         self.assertIs(installed.__wrapped__, pristine())  # type: ignore[attr-defined]
         with httpx.Client(trust_env=False) as client:
@@ -130,7 +130,7 @@ class InstallTests(unittest.TestCase):
             patch.object(_client.BaseClient, "_redirect_headers", changed),
             self.assertRaisesRegex(RuntimeError, "changed"),
         ):
-            foundry_redirects.install()
+            redirects.install()
 
     def test_install_refuses_a_missing_method(self):
         class Replacement:
@@ -140,7 +140,7 @@ class InstallTests(unittest.TestCase):
             patch.object(_client, "BaseClient", Replacement),
             self.assertRaisesRegex(RuntimeError, "no _redirect_headers"),
         ):
-            foundry_redirects.install()
+            redirects.install()
 
     def test_install_refuses_a_client_that_bypasses_the_guard(self):
         def own(self, request, url, method):
@@ -150,7 +150,7 @@ class InstallTests(unittest.TestCase):
             patch.object(httpx.AsyncClient, "_redirect_headers", own, create=True),
             self.assertRaisesRegex(RuntimeError, "not guarded"),
         ):
-            foundry_redirects.install()
+            redirects.install()
 
 
 class RouteRedirectTests(ProxyRouteCase):
@@ -188,7 +188,7 @@ class RouteRedirectTests(ProxyRouteCase):
                     patch.object(
                         _client.BaseClient,
                         "_redirect_headers",
-                        foundry_redirects.guard(pristine()),
+                        redirects.guard(pristine()),
                     )
                 )
                 self.configure(name, route)
@@ -232,7 +232,7 @@ class RouteRedirectTests(ProxyRouteCase):
                     patch.object(
                         _client.BaseClient,
                         "_redirect_headers",
-                        foundry_redirects.guard(pristine()),
+                        redirects.guard(pristine()),
                     )
                 )
                 self.configure(name, route)

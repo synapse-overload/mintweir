@@ -9,11 +9,13 @@ from typing import Any, override
 import unittest
 from unittest import mock
 
-from mintweir import foundry_account, foundry_deploy, paths
-from mintweir import foundry_azure as transport
-from mintweir import foundry_firewall as firewall
 from mintweir.cli import foundry as foundry_cli
-from mintweir.foundry_azure import FoundryError
+from mintweir.foundry import account as foundry_account
+from mintweir.foundry import azure as transport
+from mintweir.foundry import deploy as foundry_deploy
+from mintweir.foundry import firewall
+from mintweir.foundry.azure import FoundryError
+from mintweir.shared import paths
 
 SUB, GROUP, NAME = (
     "12345678-1234-1234-1234-123456789abc",

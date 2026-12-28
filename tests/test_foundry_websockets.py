@@ -19,7 +19,8 @@ import websockets
 from websockets.asyncio import client as websocket_client
 from websockets.exceptions import InvalidStatus
 
-from mintweir import foundry_websockets, proxy
+from mintweir.proxy import run
+from mintweir.proxy.server import websockets as foundry_websockets
 
 ROOT = Path(__file__).resolve().parents[1]
 PROXY_KEY = "sk-synthetic-local-only"
@@ -181,11 +182,11 @@ class MiddlewareTests(unittest.IsolatedAsyncioTestCase):
 class ProxyServer:
     """The real entry point, in its own process, with a synthetic upstream."""
 
-    # Without the control in foundry_client_routes, to test the one behind it.
+    # Without the control in client_routes, to test the one behind it.
     EVERY_ROUTE = (
-        "from mintweir import foundry_client_routes, foundry_proxy_server;"
-        "foundry_client_routes.install = lambda app: None;"
-        "foundry_proxy_server.main()"
+        "from mintweir.proxy.server import client_routes, main;"
+        "client_routes.install = lambda app: None;"
+        "main.main()"
     )
 
     def __init__(self, test: unittest.TestCase, azure_port: int) -> None:
@@ -200,7 +201,7 @@ class ProxyServer:
         )
         config = Path(folder, "config.json")
         config.write_text(json.dumps(document), encoding="utf-8")
-        port = proxy.launch_port(0)
+        port = run.launch_port(0)
 
         # Settings of the person running the tests must not reach the server.
         kept = ("PATH", "SYSTEMROOT", "TEMP", "TMP", "LANG")
@@ -219,19 +220,19 @@ class ProxyServer:
         program = (
             ("-c", self.EVERY_ROUTE)
             if every_route
-            else ("-m", "mintweir.foundry_proxy_server")
+            else ("-m", "mintweir.proxy.server.main")
         )
-        with proxy._own_port(port) as listener:
+        with run._own_port(port) as listener:
             server = subprocess.Popen(
                 [
                     *(sys.executable, *program, "--config", str(config)),
                     *("--host", "127.0.0.1", "--port", str(port)),
                 ],
                 cwd=folder,
-                env=environment | proxy._listener_variable(listener),
+                env=environment | run._listener_variable(listener),
                 stdout=self.log,
                 stderr=subprocess.STDOUT,
-                pass_fds=proxy._descriptors(listener),
+                pass_fds=run._descriptors(listener),
             )
         self.test.addCleanup(server.wait)
         self.test.addCleanup(server.kill)
