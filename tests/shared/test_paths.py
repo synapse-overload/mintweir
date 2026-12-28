@@ -56,7 +56,7 @@ class StateRootTests(unittest.TestCase):
         return paths.user_state_directory(environment, self.home, windows=windows)
 
     def test_checkout_keeps_its_state_in_its_own_directories(self):
-        checkout = Path(__file__).resolve().parents[1]
+        checkout = Path(__file__).resolve().parents[2]
 
         self.assertEqual(paths.state_root(checkout), checkout)
 

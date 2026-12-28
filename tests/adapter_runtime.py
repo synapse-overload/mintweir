@@ -126,7 +126,7 @@ async def probe(root, measure):
     from mintweir.proxy.server import main as foundry_proxy_server
     from mintweir.shared import paths
     from mintweir.shared.snapshot import save_snapshot
-    from tests.test_foundry_routes import LoopbackAzure, rate_limits
+    from tests.proxy.server.test_routes import LoopbackAzure, rate_limits
 
     upstream = LoopbackAzure()
     try:

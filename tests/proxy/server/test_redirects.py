@@ -10,7 +10,7 @@ from httpx import _client
 
 from mintweir.proxy.server import redirects
 from mintweir.proxy.server.redirects import CREDENTIAL_HEADERS
-from tests.test_foundry_routes import (
+from tests.proxy.server.test_routes import (
     ROUTES,
     LoopbackAzure,
     ProxyRouteCase,

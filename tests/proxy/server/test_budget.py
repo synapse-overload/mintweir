@@ -2,7 +2,7 @@ import math
 import random
 import unittest
 
-from mintweir.proxy.server import budget as foundry_budget
+from mintweir.proxy.server import budget as budget_module
 from mintweir.proxy.server.budget import DeploymentBudget
 from mintweir.proxy.server.ratelimit import RateLimitHeaders
 
@@ -346,7 +346,7 @@ class AzureLimitTests(unittest.TestCase):
         # The log keeps it a little longer for late observations.
         b.prune(edge)
         self.assertEqual(len(b.charges), 1)
-        b.prune(edge + foundry_budget.HISTORY_SECONDS)
+        b.prune(edge + budget_module.HISTORY_SECONDS)
         self.assertEqual(len(b.charges), 0)
 
 

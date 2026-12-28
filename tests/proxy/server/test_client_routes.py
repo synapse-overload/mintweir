@@ -13,7 +13,12 @@ from starlette.requests import Request
 import uvicorn
 
 from mintweir.proxy.server import client_routes, main
-from tests.test_foundry_websockets import AZURE_KEY, PROXY_KEY, OriginCase, ProxyServer
+from tests.proxy.server.test_websockets import (
+    AZURE_KEY,
+    PROXY_KEY,
+    OriginCase,
+    ProxyServer,
+)
 
 
 class MiddlewareTests(unittest.IsolatedAsyncioTestCase):

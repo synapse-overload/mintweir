@@ -195,7 +195,7 @@ cooldown is honored.
 
 ### Adapter evidence (LiteLLM 1.113.3)
 
-[Generated routes](../tests/test_foundry_routes.py) went through the real
+[Generated routes](../tests/proxy/server/test_routes.py) went through the real
 router, adapter and callbacks against a loopback server, counting admissions,
 adapter invocations and received requests separately. Responses, converted Chat
 and native Chat agreed. The *former* policy is the router's own budget of two
@@ -248,19 +248,20 @@ callback described above.
 ## Design
 
 The new code is split by responsibility so that the accounting can be tested
-with a fake clock and without LiteLLM.
+with a fake clock and without LiteLLM. The modules are in `mintweir/proxy/server/`,
+and telemetry in `mintweir/proxy/telemetry/`.
 
 | Module | Responsibility |
 | --- | --- |
-| `foundry_ratelimit.py` | Parse rate-limit headers and retry hints; classify 429s; compute backoff. |
-| `foundry_budget.py` | One deployment's sliding-window accounting. Synchronous and clock-free: every method takes the time as an argument. |
-| `foundry_estimate.py` | Estimate a request's token cost and calibrate the estimate against reported usage. |
-| `foundry_admission.py` | Clock, settings, the per-deployment fair queue, reservations and diagnostics. |
-| `foundry_counting.py` | Count large bodies in a fixed number of worker threads. |
-| `foundry_backoff.py` | LiteLLM integration: the `route_request` wrapper, retry loop and callbacks. |
-| `foundry_response.py` | Typed decisions on dispatch failures: which may be resent, which never. |
-| `foundry_outcomes.py` | Bounded outcome and failure labels, and the one result of each request. |
-| `telemetry.py`, `telemetry_writer.py` | Optional numeric observations of a request, and the private files they go to. |
+| `ratelimit.py` | Parse rate-limit headers and retry hints; classify 429s; compute backoff. |
+| `budget.py` | One deployment's sliding-window accounting. Synchronous and clock-free: every method takes the time as an argument. |
+| `estimate.py` | Estimate a request's token cost and calibrate the estimate against reported usage. |
+| `admission.py` | Clock, settings, the per-deployment fair queue, reservations and diagnostics. |
+| `counting.py` | Count large bodies in a fixed number of worker threads. |
+| `backoff.py` | LiteLLM integration: the `route_request` wrapper, retry loop and callbacks. |
+| `response.py` | Typed decisions on dispatch failures: which may be resent, which never. |
+| `outcomes.py` | Bounded outcome and failure labels, and the one result of each request. |
+| `trace.py`, `writer.py` in `telemetry/` | Optional numeric observations of a request, and the private files they go to. |
 
 ### Accounting model
 
@@ -562,14 +563,14 @@ each is controlled, or that it is not
 | --- | --- | --- |
 | Router retry of a complete result | Budget: the request's `num_retries`, else the route's, else the router's (both pinned to 0); a `retry_policy` field replaces the budget for its error class, unless the request sets `num_retries: 0` | Each generated route has `num_retries: 0`; `router_settings.num_retries: 0`; `retry_policy` zero for rate limits, 503 and the default; the controller sets the request's `num_retries` to 0 |
 | Router retry of a stream failing before content, which can run after `dispatch` returned the stream | The same budget (`stream_policy`) | The same controls; measured for Responses, converted and native Chat |
-| Request-selected retries and fallbacks | Request keys `fallbacks`, `context_window_fallbacks`, `content_policy_fallbacks`, `model_group_retry_policy`, `max_retries`, the header `x-litellm-num-retries`, and the same settings inside `router_settings_override`, which LiteLLM also fills from a key's or team's router settings | `foundry_backoff.own_retries` removes them, and only them, from the override (its other settings stay), sets `disable_fallbacks`, and counts `client_retry_controls_removed`; it runs for every Responses or Chat request on the managed route types, admitted or not (`client_retry_controls_removed_unadmitted`); startup rejects policy files that configure fallbacks or retries |
+| Request-selected retries and fallbacks | Request keys `fallbacks`, `context_window_fallbacks`, `content_policy_fallbacks`, `model_group_retry_policy`, `max_retries`, the header `x-litellm-num-retries`, and the same settings inside `router_settings_override`, which LiteLLM also fills from a key's or team's router settings | `backoff.own_retries` removes them, and only them, from the override (its other settings stay), sets `disable_fallbacks`, and counts `client_retry_controls_removed`; it runs for every Responses or Chat request on the managed route types, admitted or not (`client_retry_controls_removed_unadmitted`); startup rejects policy files that configure fallbacks or retries |
 | Comma-separated `model` on Chat | `route_request` sends an `acompletion` whose model contains a comma to every listed deployment (`abatch_completion`, `abatch_completion_fastest_response`) around the wrapper's admission | Refused with 400 `unsupported_model_list` before anything is sent; counted as `rejected_unsupported_model_list` in the status' top-level `counters` |
 | OpenAI client | `max_retries` | The router's own default is 0; the request key is removed |
 | Same-origin redirect (307) | The HTTP client follows redirects; there is no per-route switch | **Not controlled.** A redirect answers instead of processing the request, so the second send is its first accepted one, but it can cost an extra request against RPM |
-| Redirect to another origin | The same client would resend the request, and httpx drops only `Authorization`, so Azure's `api-key` would follow | **Credentials controlled, resend not.** `foundry_redirects` removes every credential header when the origin changes ([contract](litellm-contract.md#what-the-trace-disproved), finding 5); the redirect still costs a request on the target and is not admitted |
-| Any other HTTP route | LiteLLM also serves `/v1/messages`, realtime sessions, administration and hundreds more, around the wrapper's admission | Refused with 404 before LiteLLM sees it (`foundry_client_routes`) |
-| WebSocket client | LiteLLM serves `/v1/responses`, realtime and other routes over WebSocket, around the wrapper's admission | Refused with 403 for every path before LiteLLM sees it (`foundry_websockets`) |
-| WebSocket redirect | LiteLLM opens a WebSocket to Azure itself when an HTTP request starts a realtime or live session; the `websockets` library follows a redirect to any host with every header | Those routes are not served, and the redirect is not followed (`foundry_websockets`); the connection fails with the redirect's status |
+| Redirect to another origin | The same client would resend the request, and httpx drops only `Authorization`, so Azure's `api-key` would follow | **Credentials controlled, resend not.** `redirects` removes every credential header when the origin changes ([contract](litellm-contract.md#what-the-trace-disproved), finding 5); the redirect still costs a request on the target and is not admitted |
+| Any other HTTP route | LiteLLM also serves `/v1/messages`, realtime sessions, administration and hundreds more, around the wrapper's admission | Refused with 404 before LiteLLM sees it (`client_routes`) |
+| WebSocket client | LiteLLM serves `/v1/responses`, realtime and other routes over WebSocket, around the wrapper's admission | Refused with 403 for every path before LiteLLM sees it (`websockets`) |
+| WebSocket redirect | LiteLLM opens a WebSocket to Azure itself when an HTTP request starts a realtime or live session; the `websockets` library follows a redirect to any host with every header | Those routes are not served, and the redirect is not followed (`websockets`); the connection fails with the redirect's status |
 | aiohttp "Session is closed" resend | Raised before any bytes are written | **Not controlled**, and not a duplicate |
 | Owned client's connection failure | A connect error, before the request is written, makes a fresh client | **Not controlled**, and not a duplicate |
 
@@ -591,7 +592,7 @@ a retry budget or a fallback is a startup error, because two owners would send
 unadmitted requests.
 
 Only rate-limit exceptions and 503 errors from dispatch go through
-`foundry_response.decide_failure`. It chooses a typed action without waiting,
+`response.decide_failure`. It chooses a typed action without waiting,
 retrying or changing a reservation. Budget and iteration limits are final even
 if the error also carries a local limiter marker. Router cooldowns and minute
 limits come next: these attempts never reached Azure, so both charges are
@@ -609,7 +610,7 @@ cannot be repeated safely. The client sees the first failure and decides.
 Recovery that used to be silent, such as a pre-content stream error in a
 converted Chat stream, now surfaces as an error.
 
-The loop in `foundry_backoff` owns dispatch, cooldown, settlement and rethrow.
+The loop in `backoff` owns dispatch, cooldown, settlement and rethrow.
 Cancellation and ordinary errors bypass that decision. Complete responses are
 settled immediately; once a stream is handed off, its callbacks own settlement.
 
@@ -805,7 +806,7 @@ client). A mid-stream failure arrives wrapped in LiteLLM's
 classified, so a mid-stream 429 is `throttled` and a dropped connection is
 `connection`. The message is never read, because its wording changes and may hold the
 prompt. The order of the rules is their registration order in
-`mintweir/foundry_response.py`:
+`mintweir/proxy/server/response.py`:
 
 | Class | Fields |
 | --- | --- |
@@ -917,7 +918,7 @@ headers, as external traffic.
 
 ## Measured effect
 
-`tests/test_admission_simulation.py` runs six saturating agent sessions, each
+`tests/proxy/server/test_admission_simulation.py` runs six saturating agent sessions, each
 naming its conversation with `prompt_cache_key`, against a fake deployment
 that enforces a sliding 100,000-TPM window, counts input at arrival and output
 at completion, and reports accurate headers. Over ten simulated minutes:
@@ -945,7 +946,7 @@ The simulation is a model of Azure, not a measurement of it. It dates every
 response's headers at the request's arrival, which is the design's own
 assumption, so the controller's result partly confirms itself there. It does
 not exercise RPM limits, streams that outlast the window, or reordered
-responses. `tests/test_admission_stress.py` covers those with random workloads,
+responses. `tests/proxy/server/test_admission_stress.py` covers those with random workloads,
 but checks invariants (no grant against a known limit or after a deadline, no
 waiter without a wakeup, no reservation left behind), not throughput.
 

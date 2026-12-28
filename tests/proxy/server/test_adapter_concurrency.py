@@ -5,9 +5,9 @@ import json
 import threading
 from unittest.mock import patch
 
-from tests import test_foundry_routes as routes
 from tests.fakes import until
-from tests.test_foundry_routes import ROUTES, AdmissionSettings, ProxyRouteCase
+from tests.proxy.server import test_routes as routes
+from tests.proxy.server.test_routes import ROUTES, AdmissionSettings, ProxyRouteCase
 
 
 class ConcurrentStreamTests(ProxyRouteCase):

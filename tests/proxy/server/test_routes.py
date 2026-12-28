@@ -32,7 +32,7 @@ with patch.dict("os.environ", {"LITELLM_LOCAL_MODEL_COST_MAP": "True"}):
 from mintweir.proxy.config import _route, load_policy
 from mintweir.shared import paths
 from tests.fakes import FakeClock, until
-from tests.test_foundry_backoff import proxy_app, results
+from tests.proxy.server.test_backoff import proxy_app, results
 
 LIMITS = {"tpm": 100_000, "rpm": 600}
 

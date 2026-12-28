@@ -3,7 +3,7 @@
 from unittest.mock import patch
 
 from tests.fakes import until
-from tests.test_foundry_routes import ROUTES, ProxyRouteCase, backoff
+from tests.proxy.server.test_routes import ROUTES, ProxyRouteCase, backoff
 
 PIXEL = (
     "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0l"

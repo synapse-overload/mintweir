@@ -20,7 +20,7 @@ from mintweir.proxy.server.admission import (
 )
 from mintweir.proxy.server.ratelimit import RateLimitHeaders
 from tests.fakes import FakeClock, settle
-from tests.test_foundry_admission import estimate
+from tests.proxy.server.test_admission import estimate
 
 TPM = 10_000
 MAX_QUEUE = 10

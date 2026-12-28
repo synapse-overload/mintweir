@@ -13,39 +13,14 @@ commands that manage the Azure account behind it. See [README.md](README.md).
 
 | Path | Contents |
 | --- | --- |
-| `mintweir/proxy.py` | configure clients, run and check the proxy, launch Copilot |
-| `mintweir/proxy_codex.py` | opt-in Codex profile and deployment catalog |
 | `mintweir/cli/` | the command lines, and the only code that imports Click: `foundry.py` and `proxy.py` declare the commands, `options.py` the shared flags and how a command fails, `__init__.py` combines both into `mintweir`, the one command that the packages install |
-| `mintweir/foundry_account.py` | selected account and Azure identity, shared by the commands |
-| `mintweir/foundry_{deploy,keys,quotas,sync}.py` | one command group each |
-| `mintweir/foundry_firewall.py` | IP rule replacement and the deployment journal |
-| `mintweir/foundry_setup.py`, `mintweir/foundry_setup_screens.py` | the `setup` command: what it configures; its terminal questions |
-| `mintweir/settings.py` | the port and endpoint that setup saves, readable by users of a system-wide proxy |
-| `mintweir/system_state.py` | who may read each file of a system-wide installation |
-| `mintweir/system_service.py` | the systemd units of that installation: the port that systemd holds, restarts and upgrades |
+| `mintweir/foundry/` | the Azure account; never imports the proxy |
+| `mintweir/proxy/` | the local proxy and its clients; never imports the account commands |
+| `mintweir/setup/` | the `setup` command, which uses both: `plan.py` what to configure, `screens.py` the terminal questions, `apply.py` carrying it out |
+| `mintweir/shared/` | what both sides use; imports neither |
 | `packaging/systemd/` | the service, its port, its account and its directories, for the deb and RPM packages |
 | `packaging/build.py`, `packaging/scripts/` | builds the runtime and application packages; what they run when installed and removed |
 | `packaging/test-install.sh` | installs, uses and removes the packages; for disposable systems only |
-| `mintweir/foundry_azure.py` | the only place that sends Azure management requests: retries, paging, errors |
-| `mintweir/foundry_login.py` | Azure sign-in: saved, service principal or Azure CLI; the `login` and `logout` commands |
-| `mintweir/foundry_diagnostics.py` | reasons and recovery steps for deploy and preflight failures |
-| `mintweir/foundry_deployments.py`, `mintweir/foundry_capacity.py` | deployment snapshot and capacity preflight |
-| `mintweir/foundry_models.py` | reads the pinned models and what each can do |
-| `mintweir/foundry_proxy_server.py` | proxy entry point: one worker, the inherited port, status route, request wrapper |
-| `mintweir/foundry_client_routes.py` | the only routes that clients reach; LiteLLM's others would reveal the Azure key |
-| `mintweir/foundry_redirects.py` | keeps Azure credentials from following a redirect to another origin (wraps httpx; fails at startup if httpx changed) |
-| `mintweir/foundry_websockets.py` | refuses WebSocket clients, and WebSocket redirects on LiteLLM's own connections to Azure (fails at startup if websockets changed) |
-| `mintweir/foundry_backoff.py` | LiteLLM integration of admission: dispatch, retries, callbacks |
-| `mintweir/foundry_response.py` | typed decisions: retry actions, response outcomes and failure classes; what may be resent (429, a proven pre-stream 503) and what never is |
-| `mintweir/foundry_outcomes.py` | bounded outcome and failure labels, the once-per-request observation; no LiteLLM imports |
-| `mintweir/foundry_admission.py` | per-deployment queue, reservations, settings and diagnostics |
-| `mintweir/foundry_counting.py` | bounded worker threads that count large request bodies |
-| `mintweir/foundry_budget.py`, `mintweir/foundry_estimate.py`, `mintweir/foundry_ratelimit.py` | window accounting, token estimates, rate-limit headers; no LiteLLM imports |
-| `mintweir/upstream_credentials.py` | which files hold the upstream credentials and what makes them usable, for the proxy and the commands |
-| `mintweir/private_files.py` | atomic private writes, link checks and file locks, for keys and other state |
-| `mintweir/telemetry.py`, `mintweir/telemetry_writer.py` | opt-in observations of requests, and the background writer of their private files |
-| `mintweir/telemetry_report.py`, `mintweir/telemetry_replay.py` | the `stats`, `watch`, `report` and `replay` commands |
-| `mintweir/paths.py` | where the bundled files are and where state is kept; no other module builds these paths |
 | `mintweir/data/` | files shipped in the wheel: `main.bicep` with its compiled `main.json`, the pinned `foundry-models.json`, and the LiteLLM policy |
 | `README.md`, `docs/rate-limiting.md` | for users: setup and daily use; limits, counters, settings and telemetry |
 | `docs/run-from-source.md` | for users without a package: running from a checkout with `uv` |
@@ -56,11 +31,59 @@ commands that manage the Azure account behind it. See [README.md](README.md).
 | `.agents/skills/` | skills shared by Copilot CLI, Codex and Claude Code; see its `README.md` |
 | `.agents/vendor/` | the vendored Microsoft Foundry skill, which no agent loads on its own |
 
+`tests/` has the same directories. `tests/test_layout.py` fails when a package imports
+one that it should not know.
+
+### `mintweir/foundry/`
+
+| Module | Contents |
+| --- | --- |
+| `azure.py` | the only place that sends Azure management requests: retries, paging, errors |
+| `login.py` | Azure sign-in: saved, service principal or Azure CLI; the `login` and `logout` commands |
+| `account.py` | selected account and Azure identity, shared by the commands |
+| `deploy.py`, `keys.py`, `quotas.py`, `sync.py` | one command group each |
+| `firewall.py` | the `firewall` command: IP rule replacement and the deployment journal |
+| `capacity.py`, `diagnostics.py` | capacity preflight; reasons and recovery steps for deploy and preflight failures |
+
+### `mintweir/proxy/`
+
+| Module | Contents |
+| --- | --- |
+| `run.py`, `launch.py`, `check.py` | the `start` and `launch` commands; `check` and `status` |
+| `process.py`, `address.py` | the server's process, its environment and its port, for `start` and `launch` |
+| `credentials.py`, `config.py` | the upstream key and the clients' key; the LiteLLM configuration from the policy and the snapshot |
+| `service.py` | the systemd units of a system-wide installation: the port that systemd holds, restarts and upgrades |
+| `clients/` | the `configure` command, Copilot's `providers.json`, and the opt-in Codex profile and deployment catalog |
+| `server/main.py` | entry point of the LiteLLM process: one worker, the inherited port, status route, request wrapper |
+| `server/client_routes.py` | the only routes that clients reach; LiteLLM's others would reveal the Azure key |
+| `server/redirects.py` | keeps Azure credentials from following a redirect to another origin (wraps httpx; fails at startup if httpx changed) |
+| `server/websockets.py` | refuses WebSocket clients, and WebSocket redirects on LiteLLM's own connections to Azure (fails at startup if websockets changed) |
+| `server/backoff.py` | LiteLLM integration of admission: dispatch, retries, callbacks |
+| `server/response.py` | typed decisions: retry actions, response outcomes and failure classes; what may be resent (429, a proven pre-stream 503) and what never is |
+| `server/outcomes.py` | bounded outcome and failure labels, the once-per-request observation; no LiteLLM imports |
+| `server/admission.py` | per-deployment queue, reservations, settings and diagnostics |
+| `server/counting.py` | bounded worker threads that count large request bodies |
+| `server/budget.py`, `server/estimate.py`, `server/ratelimit.py` | window accounting, token estimates, rate-limit headers; no LiteLLM imports |
+| `telemetry/trace.py`, `telemetry/writer.py` | opt-in observations of requests, and the background writer of their private files |
+| `telemetry/report.py`, `telemetry/replay.py` | the `stats`, `watch`, `report` and `replay` commands |
+
+### `mintweir/shared/`
+
+| Module | Contents |
+| --- | --- |
+| `paths.py` | where the bundled files are and where state is kept; no other module builds these paths |
+| `private_files.py` | atomic private writes, link checks and file locks, for keys and other state |
+| `settings.py` | the port and endpoint that setup saves, readable by users of a system-wide proxy |
+| `system_state.py` | who may read each file of a system-wide installation |
+| `upstream_credentials.py` | which files hold the upstream credentials and what makes them usable |
+| `snapshot.py` | the snapshot of an account's deployments, which `sync-deployments` writes and the proxy reads |
+| `models.py` | reads the pinned models and what each can do |
+
 ## Commands
 
 ```sh
 uv sync --locked
-uv run pytest --cov              # one module: uv run pytest tests/test_proxy.py
+uv run pytest --cov              # one module: uv run pytest tests/proxy/test_proxy.py
 uv run ruff check                # add --fix to repair
 uv run ruff format               # add --diff to check without rewriting
 uv run mypy --platform linux
@@ -93,8 +116,8 @@ The earliest commits predate this rule.
 - A command's logic takes one frozen option class, defined next to it, and never sees
   Click. `mintweir/cli/` declares a flag for each field and builds the object. A check
   of a value raises `ValueError`.
-- Tests never call Azure. Patch `mintweir.foundry_azure.request`, and patch
-  `mintweir.paths.state_root` to redirect files to a temporary directory.
+- Tests never call Azure. Patch `mintweir.foundry.azure.request`, and patch
+  `mintweir.shared.paths.state_root` to redirect files to a temporary directory.
 - Never print or log keys or tokens. Pass `sensitive=True` for an Azure request whose
   response holds keys or account details.
 

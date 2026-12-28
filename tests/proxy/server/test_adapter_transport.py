@@ -8,8 +8,8 @@ from unittest.mock import patch
 import httpx
 
 from tests.fakes import until
-from tests.test_foundry_backoff import AsyncHTTPHandler, litellm
-from tests.test_foundry_routes import ROUTES, ProxyRouteCase
+from tests.proxy.server.test_backoff import AsyncHTTPHandler, litellm
+from tests.proxy.server.test_routes import ROUTES, ProxyRouteCase
 
 
 class TransportTests(unittest.IsolatedAsyncioTestCase):

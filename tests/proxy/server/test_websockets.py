@@ -23,7 +23,7 @@ from mintweir.proxy import process as proxy_process
 from mintweir.proxy.address import launch_port
 from mintweir.proxy.server import websockets as foundry_websockets
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[3]
 PROXY_KEY = "sk-synthetic-local-only"
 AZURE_KEY = "synthetic-upstream-only"
 FOLLOW_REDIRECT = websocket_client.connect.process_redirect

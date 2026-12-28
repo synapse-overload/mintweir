@@ -23,16 +23,16 @@ recovery) are limits, not features.
   reproducible-build verification of the installed binary. The [lock](../uv.lock)
   also selects openai 3.65.0, httpx 0.29.0, httpcore 1.0.9, aiohttp 3.14.5,
   FastAPI 0.165.2 and Starlette 1.10.0. Observations used Python 3.15.3.
-- **Measured:** [route tests](../tests/test_foundry_routes.py) exercise real
+- **Measured:** [route tests](../tests/proxy/server/test_routes.py) exercise real
   in-process endpoints, generated entries, router, adapter and callbacks. Only
   synthetic traffic goes to a private loopback server. The fixture substitutes
   authentication, supplies synthetic endpoint settings, skips router sleeps and
   uses a fake admission clock. No production startup, real proxy key, network
-  latency claim or billing assumption. The [direct control](../tests/test_foundry_backoff.py)
+  latency claim or billing assumption. The [direct control](../tests/proxy/server/test_backoff.py)
   also replaces the transport to separate the Responses adapter from the router.
 - **Local configuration, not field behavior:** the key-free snapshot generated
   Responses routes with both limits. The installed provider registration used
-  Responses, matching [provider generation](../mintweir/proxy.py). Converted and
+  Responses, matching [provider generation](../mintweir/proxy/clients/copilot.py). Converted and
   native Chat are separate compatibility controls, not evidence of Copilot usage.
   No usable recorded workload was available. Actual Copilot retries, Azure
   charging, connection reuse, cancellation at the provider and event frequencies
@@ -70,16 +70,16 @@ Paths in the source column are relative to the tagged `litellm` package.
 
 | Boundary | Evidence and decision | Source or executable check |
 | --- | --- | --- |
-| Startup and precedence | The launcher selects the Python gateway, one worker and a temporary configuration. This does **not** disable the Rust router core. The proxy loader filters router keys. The tests check that the shipped keys are accepted and use asynchronous-only router settings. Keep configuration generation local. | [Launcher](../mintweir/proxy.py), [entry point](../mintweir/foundry_proxy_server.py), `proxy/proxy_server.py:7528`, `router.py:_core_class` |
-| Admission | Only `aresponses` and `acompletion` with a uniquely resolved deployment are admitted. Unknown routes pass through; a failed lookup is not cached. Local caps lower snapshot limits. Keep queue, estimation, budgets, fairness and 429 and proven 503 scheduling in the controller. Generic pre-checks remain enabled, not the optional `enforce_model_rate_limits` limiter. | [Policy](../mintweir/data/litellm.policy.yaml), [route generation](../mintweir/foundry_deployments.py), [wrapper](../mintweir/foundry_backoff.py), `RouteLimitTests` |
+| Startup and precedence | The launcher selects the Python gateway, one worker and a temporary configuration. This does **not** disable the Rust router core. The proxy loader filters router keys. The tests check that the shipped keys are accepted and use asynchronous-only router settings. Keep configuration generation local. | [Launcher](../mintweir/proxy/run.py), [entry point](../mintweir/proxy/server/main.py), `proxy/proxy_server.py:7528`, `router.py:_core_class` |
+| Admission | Only `aresponses` and `acompletion` with a uniquely resolved deployment are admitted. Unknown routes pass through; a failed lookup is not cached. Local caps lower snapshot limits. Keep queue, estimation, budgets, fairness and 429 and proven 503 scheduling in the controller. Generic pre-checks remain enabled, not the optional `enforce_model_rate_limits` limiter. | [Policy](../mintweir/data/litellm.policy.yaml), [route generation](../mintweir/proxy/config.py), [wrapper](../mintweir/proxy/server/backoff.py), `RouteLimitTests` |
 | Selection and health | One entry per alias, no configured fallback chain. The observed router used `simple-shuffle`, five-second cooldown and no response cache. A single 401 made the immediate second call return a local 429 without another send or token charge under zero wait. Do not treat this as an upstream throttle. The single-deployment 1,000-failure rule is not universal. | `rust/crates/router-core/src/health.rs:is_cooldown_required`, `ratio_cools`, `LifecycleTests.test_authentication_cooldown_does_not_send_or_charge_the_next_call` |
 | Retry precedence | Request `num_retries` overrides the route's and the router's budget in both directions, except that a `retry_policy` field replaces the budget for its error class unless the request sets zero. Measured for unary calls and streams: the route's budget, the router's and the policy each end the default retries alone; only the policy also stops a positive request budget. A group policy can supersede global policy. A 403 mapped to a generic adapter error in the direct control; a status alone does not determine retry eligibility. **Decision:** all three are zero, and the controller pins the request's budget to zero and removes the request's fallback and override keys, admitted or not. Do not rely on the default alone. | `rust/crates/router-core/src/call.rs:1082`, `retry.rs:retries_for`, `should_retry`, `router_rust/invoke/shaping.py:stamp_deployment_num_retries`, `proxy/route_llm_request.py:per_request_router_settings`, `test_each_router_control_alone_ends_the_default_retries` |
 | Timeouts | Admission's 180-second default bounds waiting for dispatch, not total execution. With deployment timeout 2.5, request timeout 8 and stream timeout 4 seconds, the Responses adapter received timeout 8 complete / 4 streaming; Chat received 8 and a separate stream timeout of 4. Neither field reached the upstream body. A stalled read returned 408 after up to three sends under the former policy, one now. Do not equate the router's observed 6,000-second timeout attribute with a wire deadline. | `router_rust/invoke/shaping.py:_set_timeouts`, `LifecycleTests.test_timeout_precedence_at_adapter_boundary`, `ProxyContractTests` |
-| Transport and caching | Delegate connection management. The default transport selector chose aiohttp; HTTP (Hypertext Transfer Protocol) version 2 or explicit settings can change it. Async handlers are cached by provider and parameters. Two identical prompts caused two admissions, sends and settlements. A client cache is not an answer cache. See [transport controls](../tests/test_adapter_transport.py) for distinct connection, write and pool failures. | `llms/custom_httpx/http_handler.py:should_use_aiohttp_transport`, `get_async_httpx_client`, `LifecycleTests.test_repeated_prompts_preserve_controls_without_caching` |
+| Transport and caching | Delegate connection management. The default transport selector chose aiohttp; HTTP (Hypertext Transfer Protocol) version 2 or explicit settings can change it. Async handlers are cached by provider and parameters. Two identical prompts caused two admissions, sends and settlements. A client cache is not an answer cache. See [transport controls](../tests/proxy/server/test_adapter_transport.py) for distinct connection, write and pool failures. | `llms/custom_httpx/http_handler.py:should_use_aiohttp_transport`, `get_async_httpx_client`, `LifecycleTests.test_repeated_prompts_preserve_controls_without_caching` |
 | Translation | Responses preserved `store: false`, reasoning effort and output limit. Converted Chat mapped `reasoning_effort` and `max_completion_tokens` to `reasoning.effort` and `max_output_tokens`. Native Chat preserved the Chat limit. Leave translation to LiteLLM; validate output separately from usage. | `LifecycleTests`, [terminal results](admission-control.md#adapter-evidence-litellm-11133) |
-| Cancellation | With `cancel_on_disconnect`, an injected disconnect after receipt but before headers produced 499 and one abandoned charge. Cancelling during a router wait stopped the resend. Cancellation before dispatch releases local work; after dispatch a late usage callback or lease expiry can retire the reservation. Cancelling a direct iterator is not equivalent to a proxy disconnect. | `proxy/common_request_processing.py:4134`, `LifecycleTests`, `SettlementTests`, [admission](../mintweir/foundry_admission.py) |
+| Cancellation | With `cancel_on_disconnect`, an injected disconnect after receipt but before headers produced 499 and one abandoned charge. Cancelling during a router wait stopped the resend. Cancellation before dispatch releases local work; after dispatch a late usage callback or lease expiry can retire the reservation. Cancelling a direct iterator is not equivalent to a proxy disconnect. | `proxy/common_request_processing.py:4134`, `LifecycleTests`, `SettlementTests`, [admission](../mintweir/proxy/server/admission.py) |
 | Callbacks and state | Keep per-attempt tags, not client call identifiers, authoritative. The complete result settles synchronously; streamed callbacks can settle only a live streaming or abandoned attempt. Missing usage retains capacity. The private estimate marker distinguishes inferred counts from provider usage. Preserve continuation accounting by decoded upstream response identifier, not a client-facing nonce. | `responses/streaming_iterator.py:_estimate_usage_safely`, `AttemptIdentityTests`, `GeneratedRouteTests`, `SettlementTests` |
-| Background work and privacy | LiteLLM schedules logging and stream cleanup independently of the client. A completed request does not imply callbacks have drained. The server stops the optional writer in `finally`, and on SIGTERM before the process ends. Keep body logging off; reports contain fixed scenario labels, counts, status and event categories, not request content or secrets. Synthetic failures still generate diagnostics on standard error. | `proxy/common_request_processing.py:5625`, `router_rust/invoke/streaming.py:_record_in_background`, [writer](../mintweir/telemetry_writer.py) |
+| Background work and privacy | LiteLLM schedules logging and stream cleanup independently of the client. A completed request does not imply callbacks have drained. The server stops the optional writer in `finally`, and on SIGTERM before the process ends. Keep body logging off; reports contain fixed scenario labels, counts, status and event categories, not request content or secrets. Synthetic failures still generate diagnostics on standard error. | `proxy/common_request_processing.py:5625`, `router_rust/invoke/streaming.py:_record_in_background`, [writer](../mintweir/proxy/telemetry/writer.py) |
 
 ## Azure API versions
 
@@ -101,7 +101,7 @@ API versions on the assumption that a different version guarantees one.
 
 Items 1 to 4 describe the router's former policy (budget two). The *Resolution*
 line of each says what the shipped settings do now; the former behavior is
-still reproduced in [route tests](../tests/test_foundry_routes.py) as the
+still reproduced in [route tests](../tests/proxy/server/test_routes.py) as the
 "former policy" so that a pin change cannot silently bring it back.
 
 1. **A handoff is not a replay barrier.** In `early`, send a created event then
@@ -166,7 +166,7 @@ still reproduced in [route tests](../tests/test_foundry_routes.py) as the
    (generated routes read `AZURE_API_KEY`) would have been sent to that host.
    Following redirects cannot be turned off (no setting, and replacing the client
    would change transport selection and pooling), so
-   [`foundry_redirects`](../mintweir/foundry_redirects.py) wraps the one httpx
+   [`redirects`](../mintweir/proxy/server/redirects.py) wraps the one httpx
    method that computes a redirect's headers, `BaseClient._redirect_headers`, and
    on any change of scheme, host or port also drops `api-key`, `Authorization`
    (also on an http to https upgrade, which httpx exempts), `x-api-key` and
@@ -181,7 +181,7 @@ still reproduced in [route tests](../tests/test_foundry_routes.py) as the
    router slot, zero controller wait and a Chat stream held before its terminal
    usage, a competing call was admitted but returned 429 before the adapter.
    Both Chat variants incremented `upstream_429_other`. `MaxParallelRequestsLimit`
-   raises `CONCURRENT_REQUESTS`; the [classifier](../mintweir/foundry_response.py)
+   raises `CONCURRENT_REQUESTS`; the [classifier](../mintweir/proxy/server/response.py)
    does not recognize that as local. The controller refunds tokens but retains a
    request charge and applies backoff. Responses let the second call through.
    The deliberate one-slot override is not a claim that the shipped limits bind.
@@ -220,7 +220,7 @@ for the router's retries, stream replay and request-selected fallbacks, and the
 only 503 resend needs positive evidence. A same-origin redirect and the two connection
 recoveries remain uncontrolled, with the reasons given in finding 5, and a pin
 change must re-check them. A redirect to another origin never carries a
-credential header (finding 5, `tests.test_foundry_redirects`). The probes document what the former policy did
+credential header (finding 5, `tests.proxy.server.test_redirects`). The probes document what the former policy did
 without asserting that a defect must remain.
 
 ## Coverage matrix
@@ -234,30 +234,30 @@ three columns of the trace to compare are admissions, adapter calls and sends.
 | --- | --- |
 | Configuration | **Verified:** [runtime](../tests/adapter_runtime.py) loads the generated file with the real proxy loader, synthetic key and temporary home. See precedence below. The exact Rust build is unverified. |
 | Lifecycle | **Verified:** startup → authenticated streaming request → one received body → one successful settlement → fallback control → lifespan exit → event-loop shutdown. Not a live server restart test. |
-| Redirect credentials | **Verified:** [tests](../tests/test_foundry_redirects.py) send a 307 from one loopback origin to a second port on all three routes through the real adapter. The second server received no credential header name (names only are compared, never values); the unguarded control shows the pinned httpx would have sent `api-key`; a same-origin 307 still carried it. Unit tests cover case, port, scheme and http to https. Startup and `adapter_runtime` call `foundry_redirects.install()`, which raises if httpx changed. Other redirect behavior is unchanged. |
+| Redirect credentials | **Verified:** [tests](../tests/proxy/server/test_redirects.py) send a 307 from one loopback origin to a second port on all three routes through the real adapter. The second server received no credential header name (names only are compared, never values); the unguarded control shows the pinned httpx would have sent `api-key`; a same-origin 307 still carried it. Unit tests cover case, port, scheme and http to https. Startup and `adapter_runtime` call `redirects.install()`, which raises if httpx changed. Other redirect behavior is unchanged. |
 | Retry and fallback | **Verified:** [probe](../tests/adapter_probe.py) rows with `former_router_policy` true reproduce the router's own retries; with it false, each of `deployment`, `group`, `client`, `override` and every status row sends once per admission, except `unavailable` (three admissions) and `throttle`. A route or group setting is overridden by the controller's request budget of zero; startup rejects configured fallbacks. `redirect` still crossed the transport boundary twice. [Runtime](../tests/adapter_runtime.py) loads the generated file and checks the effective budgets, no fallbacks and no send to a second target. See findings 1–5. |
-| Timeouts | **Verified:** [deadline tests](../tests/test_adapter_transport.py) saw 408 after one stalled send with `total_timeout`, but 400 and no admission for that option on a stream. An idle read after content failed inside a 200 stream, without replay. |
+| Timeouts | **Verified:** [deadline tests](../tests/proxy/server/test_adapter_transport.py) saw 408 after one stalled send with `total_timeout`, but 400 and no admission for that option on a stream. An idle read after content failed inside a 200 stream, without replay. |
 | Pooling | **Verified:** injected connect, write, read and pool timeouts and remote protocol errors did not resend in the direct Responses control. A single-slot httpx pool timed out while held, reused a released socket and replaced it after orderly server close. Not a measurement of aiohttp under provider load. |
-| Cancellation | **Verified:** counting, queue, pre-dispatch refund, post-send abandonment and cancellation during backoff have separate tests. [Real app disconnect](../tests/test_adapter_concurrency.py) after first body retained the charge on all routes, freed the slot and allowed the next call. Remote cancellation remains unknown. |
+| Cancellation | **Verified:** counting, queue, pre-dispatch refund, post-send abandonment and cancellation during backoff have separate tests. [Real app disconnect](../tests/proxy/server/test_adapter_concurrency.py) after first body retained the charge on all routes, freed the slot and allowed the next call. Remote cancellation remains unknown. |
 | Rate limits | **Verified:** a short 429 then success took two admissions; the over-budget case took one. The independent Chat slot behaves as in finding 6. **Not applicable:** optional minute limiter, external shared counters and per-user quota configuration are absent here. Registered hooks alone do not prove enforcement. |
 | Router health | **Verified:** 401 temporarily blocked selection; a shortened one-second cooldown recovered. With zero router retries, four successive 500s on a single alias still allowed a fifth successful call. **Source:** `health.rs:cooldown_rule` considers status, policy and group shape, not a universal three-failure cutoff. |
-| Protocol | **Verified:** [protocol tests](../tests/test_adapter_protocol.py) preserve function-call identity, tool results, strict schema and inline image detail across the applicable routes. No external image fetch or tool execution. |
+| Protocol | **Verified:** [protocol tests](../tests/proxy/server/test_adapter_protocol.py) preserve function-call identity, tool results, strict schema and inline image detail across the applicable routes. No external image fetch or tool execution. |
 | Request parameters | **Verified:** Chat schema becomes `text.format` on conversion; native Chat retains `response_format`. `store`, reasoning effort, limits and prompt cache key are covered individually. Timeout and router retry controls are not upstream body fields in the tested cases. Not every provider parameter was exercised. |
 | Conversation | **Verified:** a returned Responses identifier round-tripped to the upstream identifier and known prior context. Earlier instructions were not copied. Chat history was supplied explicitly. Provider-side persistence is unverified. |
-| Streaming | **Verified:** [route tests](../tests/test_foundry_routes.py) distinguish read-ahead, first body, terminal event and callbacks. No replay after tested visible text or tool arguments. Empty, filtered, incomplete and refusal paths do not all yield usable client output. |
+| Streaming | **Verified:** [route tests](../tests/proxy/server/test_routes.py) distinguish read-ahead, first body, terminal event and callbacks. No replay after tested visible text or tool arguments. Empty, filtered, incomplete and refusal paths do not all yield usable client output. |
 | Usage | **Verified:** 25 input including 10 cached and 7 output including 4 reasoning cost 32 locally on six route/stream combinations. Missing, estimated, interrupted and reported usage remain distinct. Provider billing is unverified. |
 | Errors | **Verified:** with the former policy 408, 409, 502 and 504 were resent by the router and 422 was not; under the shipped settings none is resent (one send each), and a 529, which LiteLLM reports as 503, is not resent either. A 503 is resent only when LiteLLM recorded it as the provider's own status and no stream existed. Provider retry hints used `llm_provider-` headers; the failure hook replaces them with the controller's for a 429 and for such a 503. Error events after headers can leave status 200. |
-| Outcomes | **Verified:** [route tests](../tests/test_foundry_routes.py) name 30 terminal-state combinations across Responses, converted and native Chat, streamed and not, plus 14 upstream failure statuses and codes on every route, each with one counted result; the same scenarios with observation off and on gave the same client status, body and charge. What the hooks and callbacks can see, redaction, and the known losses are in [Response outcomes](admission-control.md#response-outcomes). |
-| Callbacks | **Verified:** [identity tests](../tests/test_foundry_backoff.py) compete terminal callbacks in both orders; duplicate, foreign, late and shared-identifier events cannot retire a different tagged attempt. The first eligible settlement wins, which can lose later usage in finding 1. A success callback can also signal disconnect. |
-| Cache and state | **Verified:** [transport tests](../tests/test_adapter_transport.py) use a private clock for client reuse, parameter separation, expiry and deferred closure. Repeated prompts still sent twice. **Source:** local route and continuation caches have different lifetimes; see below. |
-| Diagnostics | **Verified:** no synthetic input or authentication marker in captured default runtime output on success and recovered fallback. [Telemetry tests](../tests/test_telemetry_writer.py) exercise rotation and loss. This does not certify debug logs, arbitrary exception messages or other sinks. |
+| Outcomes | **Verified:** [route tests](../tests/proxy/server/test_routes.py) name 30 terminal-state combinations across Responses, converted and native Chat, streamed and not, plus 14 upstream failure statuses and codes on every route, each with one counted result; the same scenarios with observation off and on gave the same client status, body and charge. What the hooks and callbacks can see, redaction, and the known losses are in [Response outcomes](admission-control.md#response-outcomes). |
+| Callbacks | **Verified:** [identity tests](../tests/proxy/server/test_backoff.py) compete terminal callbacks in both orders; duplicate, foreign, late and shared-identifier events cannot retire a different tagged attempt. The first eligible settlement wins, which can lose later usage in finding 1. A success callback can also signal disconnect. |
+| Cache and state | **Verified:** [transport tests](../tests/proxy/server/test_adapter_transport.py) use a private clock for client reuse, parameter separation, expiry and deferred closure. Repeated prompts still sent twice. **Source:** local route and continuation caches have different lifetimes; see below. |
+| Diagnostics | **Verified:** no synthetic input or authentication marker in captured default runtime output on success and recovered fallback. [Telemetry tests](../tests/proxy/telemetry/test_writer.py) exercise rotation and loss. This does not certify debug logs, arbitrary exception messages or other sinks. |
 | Background work | **Verified:** four original tasks survived lifespan exit, none was cancelling, and the isolated runner cancelled all four. No surviving process was required. See shutdown below. |
 | Performance | **Measured:** two warmed local runs below. Not an isolated machine, a regression comparison or a service-level guarantee. |
 | Field comparison | **Unverified:** local provider configuration matches Responses; no attributable telemetry segments were available. No paid calls. A user-run comparison needs a private home and port, verified headroom, one synthetic baseline and at most two sequential higher-effort requests without tools. Stop at pressure, retries, errors or uncertainty. |
 
 ### Effective settings and state
 
-- [Generation](../mintweir/foundry_deployments.py) requires a matching snapshot;
+- [Generation](../mintweir/proxy/config.py) requires a matching snapshot;
   older than 24 hours warns, ineligible entries are omitted. Local caps can only
   lower a reported limit. Per-deployment values override admission defaults.
   Generated parameters reference child environment variables, not literal keys.
@@ -277,7 +277,7 @@ three columns of the trace to compare are admissions, adapter calls and sends.
   request, tier, deployment, router, process and defaults are checked separately.
   Observed router timeout 6,000 seconds, stream timeout unset. Admission wait
   and reservation lease default to 180 and 1,800 seconds, respectively. See
-  [admission settings](../mintweir/foundry_admission.py) for queue and estimate
+  [admission settings](../mintweir/proxy/server/admission.py) for queue and estimate
   controls. A request explicitly setting zero retries suppressed a deployment
   retry in the tested 500 case; group `DefaultRetries` and matching error fields
   must be checked separately (`retry.rs:retries_for`). The policy file may not
@@ -295,7 +295,7 @@ three columns of the trace to compare are admissions, adapter calls and sends.
   (shortened in the test). This is not a socket lifetime. Caller-owned clients
   are not closed on eviction. No response cache or database in this fixture.
 - The controller caches a successful unique route lookup for its lifetime, not
-  a failed lookup. Its [estimator](../mintweir/foundry_estimate.py) keeps calibration
+  a failed lookup. Its [estimator](../mintweir/proxy/server/estimate.py) keeps calibration
   per deployment but remembers up to 1,024 decoded response identifiers in one
   least-recently-used table. A new process does not inherit that history, local
   cooldowns, reservations or router slots. It can still consume the same Azure quota.
@@ -367,8 +367,8 @@ sends after boundaries, usage, charge, status and hint handling. No drift is
 not a safety certification. Never commit private reports.
 
 The redirect guard wraps a private httpx method, so every httpx upgrade must
-also pass `uv run --offline --locked pytest tests/test_foundry_redirects.py` and
-`foundry_redirects.install()` (the unit tests refuse a changed or missing method
+also pass `uv run --offline --locked pytest tests/proxy/server/test_redirects.py` and
+`redirects.install()` (the unit tests refuse a changed or missing method
 and a client class that bypasses it). Check by reading `httpx/_client.py` that
 `_build_redirect_request` still calls `_redirect_headers` and that no other
 code path builds a redirect request. LiteLLM's `follow_redirects` default and
@@ -376,21 +376,21 @@ the aiohttp transport's `allow_redirects=False` should be rechecked the same way
 
 The local proxy key is LiteLLM's master key, and in 1.113.3 a holder of it can
 have `/cache/settings/test` send any environment variable to a server they
-choose. [`foundry_client_routes`](../mintweir/foundry_client_routes.py) therefore
+choose. [`client_routes`](../mintweir/proxy/server/client_routes.py) therefore
 serves four routes only. On the two that run inference, LiteLLM's own
 `is_request_body_safe` must keep refusing a body that names another server or a
 secret. Every LiteLLM upgrade must pass
-`uv run --offline --locked pytest tests/test_foundry_client_routes.py`, which
+`uv run --offline --locked pytest tests/proxy/server/test_client_routes.py`, which
 attacks the real entry point. Review the new release's request parameters too:
 that test only knows the attacks it lists. It also covers the inherited port,
 which replaces `uvicorn.Server.run`.
 
 WebSockets have their own control,
-[`foundry_websockets`](../mintweir/foundry_websockets.py). It refuses every
+[`websockets`](../mintweir/proxy/server/websockets.py). It refuses every
 WebSocket client, and stops the `websockets` library from following redirects on
 the connections LiteLLM opens itself for realtime and live sessions. Every
 LiteLLM or websockets upgrade must pass
-`uv run --offline --locked pytest tests/test_foundry_websockets.py`, which starts
+`uv run --offline --locked pytest tests/proxy/server/test_websockets.py`, which starts
 the real entry point. Also check that LiteLLM still opens these connections with
 `websockets.connect`, and that its Rust WebSocket client
 (`rust_bridge/responses/websocket.py`) is still used only by the refused

@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from mintweir.proxy.server import admission
-from mintweir.proxy.server import budget as foundry_budget
+from mintweir.proxy.server import budget as budget_module
 from mintweir.proxy.server.admission import (
     AdmissionController,
     AdmissionRejected,
@@ -39,7 +39,7 @@ class AdmissionTestCase(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         # Exact one-minute windows keep the expected times readable; the guard
         # itself is tested with the budget.
-        self.enterContext(patch.object(foundry_budget, "EXPIRY_GUARD_SECONDS", 0.0))
+        self.enterContext(patch.object(budget_module, "EXPIRY_GUARD_SECONDS", 0.0))
         self.clock = FakeClock()
         self.controller = AdmissionController(self.clock)
 
@@ -1218,7 +1218,7 @@ class SettingsTests(unittest.TestCase):
             (0, 0, 0, 0),
         )
         # No short windows: only the minute limits requests.
-        budget = foundry_budget.DeploymentBudget(
+        budget = budget_module.DeploymentBudget(
             tpm=None, rpm=60, rpm_intervals=settings.rpm_intervals_seconds
         )
         self.assertEqual(budget.request_limits(0.0), [(60.0, 60)])

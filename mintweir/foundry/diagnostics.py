@@ -1,7 +1,7 @@
 """Explain why a Foundry preflight or deployment failed, and what to do next.
 
 Azure often nests the real cause of a failure inside a wrapper such as
-``DeploymentFailed``. ``foundry_azure.error_entries`` reads the stable service
+``DeploymentFailed``. ``azure.error_entries`` reads the stable service
 codes out of its response; the small handlers here turn a code into one
 reason and one recovery step. Only fixed wording is ever shown, never Azure's
 own output, which can carry resource names and request details.

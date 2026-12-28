@@ -118,7 +118,7 @@ jobs:
           installed/bin/foundry --help
           installed/bin/proxy --help
           installed/bin/python - <<'PYTHON'
-          from mintweir import paths
+          from mintweir.shared import paths
 
           for path in (paths.TEMPLATE, paths.MODELS, paths.POLICY):
               assert path.is_file(), f"missing from the wheel: {path.name}"

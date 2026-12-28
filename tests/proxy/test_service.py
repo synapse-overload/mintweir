@@ -31,7 +31,7 @@ from mintweir.setup.plan import check_port
 from mintweir.shared import paths, private_files, settings, system_state
 from mintweir.shared import snapshot as deployment_snapshot
 
-PACKAGING = Path(__file__).resolve().parents[1] / "packaging" / "systemd"
+PACKAGING = Path(__file__).resolve().parents[2] / "packaging" / "systemd"
 ENDPOINT = "https://my-foundry.openai.azure.com/openai/v1"
 
 
