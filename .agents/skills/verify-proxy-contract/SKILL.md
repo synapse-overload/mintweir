@@ -70,5 +70,5 @@ running; `git archive <commit>` gives the old code without another worktree.
 
 Report the pin, the checks run, what they observed, and what remains an
 assumption about Azure or Copilot. If a documented assumption changed, update
-its evidence in `docs/admission-control.md` as part of the change, not during
+`docs/admission-control.md` as part of the change, not during
 review.

@@ -26,7 +26,7 @@ commands that manage the Azure account behind it. See [README.md](README.md).
 | `docs/run-from-source.md` | for users without a package: running from a checkout with `uv` |
 | `docs/litellm-primer.md` | for both: the LiteLLM concepts used here, and what the proxy overrides |
 | `CONTRIBUTING.md` | for developers: where things are documented, the local checks, and how to upgrade LiteLLM |
-| `docs/admission-control.md` | for developers: why admission control works the way it does |
+| `docs/admission-control.md` | for developers: how admission control works, and why |
 | `.agents/skills/` | skills shared by Copilot CLI, Codex and Claude Code; see its `README.md` |
 | `.agents/vendor/` | the vendored Microsoft Foundry skill, which no agent loads on its own |
 
@@ -105,8 +105,6 @@ Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/):
   first line within 72 characters.
 - Mark a breaking change with `!` before the colon and a `BREAKING CHANGE:` footer.
 - Keep one logical change per commit, and explain why in the body.
-
-The earliest commits predate this rule.
 
 ## Code conventions
 

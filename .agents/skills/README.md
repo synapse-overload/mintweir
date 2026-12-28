@@ -11,8 +11,7 @@ decide when it is used. Rules that apply to every change belong in
 | OpenAI Codex CLI | `.agents/skills/` |
 | Claude Code | `.claude/skills/` only |
 
-Checked on 2026-12-18 with Copilot CLI 1.0.128 (`copilot skill list`), Codex CLI
-0.177.3 and Claude Code 2.1.352. For Claude Code, each skill has a short entry
+For Claude Code, each skill has a short entry
 in `.claude/skills/` that repeats its `name` and `description` and points here.
 A symbolic link would need developer mode on Windows, and Git checks links out
 as plain text files without it.

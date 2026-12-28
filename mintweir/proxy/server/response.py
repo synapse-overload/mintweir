@@ -1,10 +1,9 @@
 """Decide what a failure or a finished response means, changing neither.
 
 The controller in ``backoff`` is the only owner of inference retries.
-LiteLLM's own retry layers are switched off, so every failure that used to be
-replayed inside ``dispatch`` now ends here: either ``decide_failure`` says it is
-safe to send again, or nothing does. What is deliberately *not* retried is
-listed in docs/admission-control.md ("Intentional reductions").
+LiteLLM's own retry layers are switched off, so every failure of ``dispatch``
+ends here: either ``decide_failure`` says it is safe to send again, or nothing
+does. See docs/admission-control.md ("Retries").
 
 The second half only observes. It names the terminal state of a response
 (``on_terminal``) and the class of an upstream failure (``on_class``), using

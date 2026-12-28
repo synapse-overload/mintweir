@@ -9,7 +9,7 @@ checkout, [docs/run-from-source.md](docs/run-from-source.md).
 | --- | --- |
 | [AGENTS.md](AGENTS.md) | module layout, commit format, code conventions and what must never be committed, for people and coding agents alike |
 | [docs/litellm-primer.md](docs/litellm-primer.md) | the LiteLLM concepts used here, and how the proxy uses or overrides each; start here |
-| [docs/admission-control.md](docs/admission-control.md) | why admission control works the way it does, and the evidence for it |
+| [docs/admission-control.md](docs/admission-control.md) | how admission control works, and why |
 | [.agents/skills/README.md](.agents/skills/README.md) | the skills and the reviewer role shared by the coding agents |
 | [SECURITY.md](SECURITY.md) | how to report a vulnerability privately |
 

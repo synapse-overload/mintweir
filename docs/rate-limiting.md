@@ -61,7 +61,7 @@ own budget, queue and counters, so one full queue never holds up another.
 
 The README lists [the errors and what to do about them](../README.md#rate-limits).
 The code is in the JSON body's `error.code`, where OpenAI-compatible clients look for
-it; how Copilot reacts to each has not been verified. The proxy's own 429s carry
+it. The proxy's own 429s carry
 `Retry-After` and `retry-after-ms`, and the retry time on a final Azure 429 also
 covers the proxy's queue.
 
@@ -206,8 +206,8 @@ changing policy.
 The proxy also names what each response was. This is observation only: it never changes
 what a client receives, a retry or a charge. The counters are always in `mintweir status`;
 with telemetry on, each completed request also gets `result`, `failure` and
-`partial_output` fields, and `proxy stats` and `proxy report` add a `Results` line.
-Records from earlier versions have no result and are left out of it.
+`partial_output` fields, and `mintweir stats` and `mintweir report` add a `Results`
+line.
 
 - **`result`** (counter `outcome_<result>`): `completed`, `empty`, `truncated` (a token
   limit), `filtered` (a content filter), `refused`, `tool_call`, `incomplete_other`,
@@ -243,5 +243,5 @@ Known limits:
   so a native Chat stream with nothing relayed is `unknown` rather than `empty`.
 - A server-run tool (`web_search_call` and the like) is output, not a `tool_call`.
 
-[admission-control.md](admission-control.md#response-outcomes) records how each label is
-derived, and the evidence.
+[admission-control.md](admission-control.md#response-outcomes) describes how each
+label is derived.
