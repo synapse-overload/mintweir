@@ -32,6 +32,7 @@ commands that manage the Azure account behind it. See [README.md](README.md).
 | `mintweir/foundry_deployments.py`, `mintweir/foundry_capacity.py` | deployment snapshot and capacity preflight |
 | `mintweir/foundry_models.py` | reads the pinned models and what each can do |
 | `mintweir/foundry_proxy_server.py` | proxy entry point: one worker, status route, request wrapper |
+| `mintweir/foundry_client_routes.py` | the only routes that clients reach; LiteLLM's others would reveal the Azure key |
 | `mintweir/foundry_redirects.py` | keeps Azure credentials from following a redirect to another origin (wraps httpx; fails at startup if httpx changed) |
 | `mintweir/foundry_websockets.py` | refuses WebSocket clients, and WebSocket redirects on LiteLLM's own connections to Azure (fails at startup if websockets changed) |
 | `mintweir/foundry_backoff.py` | LiteLLM integration of admission: dispatch, retries, callbacks |

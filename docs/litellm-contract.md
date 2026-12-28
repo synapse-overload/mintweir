@@ -374,6 +374,16 @@ and a client class that bypasses it). Check by reading `httpx/_client.py` that
 code path builds a redirect request. LiteLLM's `follow_redirects` default and
 the aiohttp transport's `allow_redirects=False` should be rechecked the same way.
 
+The local proxy key is LiteLLM's master key, and in 1.113.3 a holder of it can
+have `/cache/settings/test` send any environment variable to a server they
+choose. [`foundry_client_routes`](../mintweir/foundry_client_routes.py) therefore
+serves four routes only. On the two that run inference, LiteLLM's own
+`is_request_body_safe` must keep refusing a body that names another server or a
+secret. Every LiteLLM upgrade must pass
+`uv run --offline --locked pytest tests/test_foundry_client_routes.py`, which
+attacks the real entry point. Review the new release's request parameters too:
+that test only knows the attacks it lists.
+
 WebSockets have their own control,
 [`foundry_websockets`](../mintweir/foundry_websockets.py). It refuses every
 WebSocket client, and stops the `websockets` library from following redirects on

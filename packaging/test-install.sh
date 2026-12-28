@@ -16,6 +16,21 @@ as() { user=$1; shift; runuser -u "$user" -- "$@"; }
 refused() { if "$@" >"$work/refused" 2>&1; then fail "was allowed: $*"; fi; }
 with_systemd() { [ -d /run/systemd/system ]; }
 
+# POST to a route of the proxy as a member of the group; prints the status.
+post_as_member() {
+    as member /usr/lib/mintweir/bin/python3 -I -c '
+import sys, urllib.error, urllib.request
+key = open("/var/lib/mintweir/.secrets/proxy.key").read().strip()
+request = urllib.request.Request(
+    "http://127.0.0.1:4100" + sys.argv[1], data=b"{}",
+    headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"},
+)
+try:
+    print(urllib.request.urlopen(request, timeout=30).status)
+except urllib.error.HTTPError as error:
+    print(error.code)' "$1"
+}
+
 if command -v apt-get >/dev/null; then
     export DEBIAN_FRONTEND=noninteractive
     architecture=$(dpkg --print-architecture)
@@ -110,6 +125,9 @@ refused as stranger mintweir check
 grep -q mintweir-users "$work/refused" || fail "no hint about the group"
 refused as stranger cat "$state/.secrets/proxy.key"
 refused as stranger ls "$state/.secrets"
+
+# This route of LiteLLM would send the Azure key to a server of the caller.
+[ "$(post_as_member /cache/settings/test)" = 404 ] || fail "an admin route is served"
 
 as mintweir cat "$state/.secrets/foundry.json" >/dev/null
 refused as mintweir cat "$state/.secrets/azure-login.json"

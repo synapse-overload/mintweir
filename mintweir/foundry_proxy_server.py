@@ -10,10 +10,11 @@ import signal
 import sys
 from typing import TYPE_CHECKING
 
+from mintweir.foundry_client_routes import STATUS_PATH
+
 if TYPE_CHECKING:
     import click
 
-STATUS_PATH = "/foundry/admission"
 LOG_LEVEL_VARIABLE = "FOUNDRY_ADMISSION_LOG_LEVEL"
 
 
@@ -125,7 +126,11 @@ def main() -> None:
     from litellm.proxy.proxy_cli import run_server
     from litellm.responses import streaming_iterator
 
-    from mintweir import foundry_redirects, foundry_websockets
+    from mintweir import (
+        foundry_client_routes,
+        foundry_redirects,
+        foundry_websockets,
+    )
     from mintweir.foundry_backoff import (
         handler,
         with_backoff,
@@ -140,9 +145,11 @@ def main() -> None:
     configure_logging()
     # Azure's api-key must never follow a redirect to another origin. This
     # raises if httpx or websockets changed, so an upgrade cannot silently lose
-    # the guard. WebSocket clients are refused: admission covers HTTP only.
+    # the guard. WebSocket clients are refused: admission covers HTTP only. So are
+    # LiteLLM's administration routes, which can reveal the key.
     try:
         foundry_redirects.install()
+        foundry_client_routes.install(proxy_server.app)
         foundry_websockets.install(proxy_server.app)
     except RuntimeError as error:
         sys.exit(f"Error: {error}")

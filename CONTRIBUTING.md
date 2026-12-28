@@ -36,6 +36,8 @@ system service, from `/var/lib/mintweir`, under its own account.
 - **The service never changes the firewall.** That needs the Azure sign-in, which it cannot read.
 - **`Type=notify`:** the proxy tells systemd when its port accepts connections. LiteLLM can take
   over half a minute to load on a small computer.
+- **The proxy key is LiteLLM's master key**, so `foundry_client_routes.py` serves only the routes that
+  clients need. LiteLLM's administration routes would give the Azure key to any member of the group.
 - **Containers** without systemd run the same `setup`, then `mintweir start` in the
   foreground.
 

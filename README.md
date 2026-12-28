@@ -294,6 +294,9 @@ rejected it.
   Copilot's provider configuration contains a command that reads only this key, not the
   Azure key.
 - Only members of `mintweir-users` can read it.
+- It gives access to the models, not to the proxy's administration: the proxy answers only
+  `POST /v1/responses`, `POST /v1/chat/completions`, `GET /v1/models` and its own status, and refuses
+  every other route of LiteLLM with 404. Some of those would reveal the Azure key.
 
 **Behavior**
 

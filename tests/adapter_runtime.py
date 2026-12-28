@@ -117,6 +117,7 @@ async def probe(root, measure):
 
     from mintweir import foundry_backoff as backoff
     from mintweir import (
+        foundry_client_routes,
         foundry_proxy_server,
         foundry_redirects,
         foundry_websockets,
@@ -165,6 +166,7 @@ async def probe(root, measure):
         )
         foundry_proxy_server.configure_logging()
         foundry_redirects.install()
+        foundry_client_routes.install(server.app)
         foundry_websockets.install(server.app)
         backoff.handler.token_counter()
         foundry_proxy_server.install_status_route()
