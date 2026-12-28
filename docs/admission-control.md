@@ -3,7 +3,7 @@
 This note records the audit of the proxy's original rate-limit handling and the
 design that replaced it. [Rate limiting](rate-limiting.md) describes the behaviour
 from a user's point of view; this file explains why it is built the way it is.
-It assumes the concepts in [just enough LiteLLM](litellm-primer.md).
+It assumes the concepts in the [LiteLLM primer](litellm-primer.md).
 
 ## Interpreting telemetry
 
@@ -121,7 +121,7 @@ cooldown is honored.
   completion, headers as of arrival, and rejections without tokens.
 - [Unverified] Earlier versions of Azure's documentation described an
   estimate-based accounting that counted the requested maximum output when a
-  request arrived. I could not retrieve that text from a primary source. The
+  request arrived. That text could not be found in a primary source. The
   `output_reservation: maximum` policy exists for a deployment that behaves
   that way.
 - [Unverified] The unit of `x-ratelimit-reset-*` is not stated; the documented
@@ -173,7 +173,7 @@ cooldown is honored.
 - [Unverified] Whether Copilot CLI resends the whole conversation or uses
   `previous_response_id`. The npm package `@github/copilot-linux-x64` 1.0.127
   embeds its application as a gzipped tar inside the Node single-executable
-  blob; once extracted, the model client turns out to live in a native module
+  blob; the model client is in a native module
   (`prebuilds/linux-x64/runtime.node`). Its strings contain
   `previous_response_id` exactly once, inside a list of request-option field
   names, and `prompt_cache_key` once, with no surrounding request-building code
@@ -186,9 +186,7 @@ cooldown is honored.
   loads offline, in under a second. It counts some tens of MB of text per second
   and releases the GIL while it encodes, so a large body can be counted in a
   worker thread [Measured, tiktoken 0.14.0, Python 3.15.3]. Building the list
-  of token ids still holds the GIL for short moments. An earlier version of this note wrongly claimed
-  the vocabulary needed a download; the byte heuristic it justified produced refusals
-  Azure would not make (see Estimation).
+  of token ids still holds the GIL for short moments.
 - [Unverified] Whether the deployed GPT-6.x models use `o200k_base`. Their
   tokenizer is not published, so the counts are calibrated against reported
   usage, and refusals keep a tolerance.
@@ -240,10 +238,8 @@ callback described above.
   event or Chat error. The failure callback lacked even the usage supplied in
   `response.failed`. Empty converted streams ended with `stop` and a success
   callback without usage. Both paths kept the reservation, not a zero charge.
-- Eight unobserved admission rejections and a missing `completed_response` on a
-  synthetic iterator were fixture defects. The same container-ownership warning
-  remains visible on real adapter error streams. No live Azure or Copilot traffic
-  was measured; actual provider frequencies and client retries remain unknown.
+- No live Azure or Copilot traffic was measured; actual provider frequencies and
+  client retries remain unknown.
 
 ## Design
 
@@ -474,9 +470,9 @@ The counted text is scaled down if calibration found the deployment counts
 fewer tokens than `o200k_base`, less a 10% tolerance. How the parts are joined
 matters as well, in both directions: 2,000 parts of `a` are 2,000 tokens
 separately and 250 joined, while 500 pairs of `adda` and `forward` are 1,000
-separately and 2,000 joined. The bound takes the smaller count. None of this is
-a proof, since neither the deployed tokenizer nor Azure's serialization is
-published [Unverified]; it makes a wrong refusal unlikely. The price is that some
+separately and 2,000 joined. The bound takes the smaller count. It is not
+exact, since neither the deployed tokenizer nor Azure's serialization is
+published [Unverified], but it makes a wrong refusal unlikely. The price is that some
 requests Azure will refuse are sent to it, such as a continuation whose
 remembered context is too long. Azure then answers with its own error.
 
@@ -529,9 +525,9 @@ only if the head still
   start and at its deadline.
 
 The second condition covers outputs below the likely one, which free capacity
-for the head sooner. An earlier version checked only the first, at two sampled
-moments, and let a 5,000-token request take the last room from a head that a
-small settlement would have started in time. Requiring zero risk instead would
+for the head sooner. Checking only the first, at two sampled moments, let a
+5,000-token request take the last room from a head that a small settlement would
+have started in time. Requiring zero risk instead would
 stop all backfill whenever the head's start depends on a settlement. A head that
 misses its deadline even if running requests produce no output is doomed and is
 not protected, since holding capacity for it would waste it.
@@ -557,7 +553,7 @@ left. Cancelled waiters leave the queue at once.
 only layer that resends to Azure. Every send it makes was admitted and is
 counted. The pinned LiteLLM has these resend layers; the last column says how
 each is controlled, or that it is not
-([evidence](litellm-contract.md#what-the-trace-disproved)):
+([evidence](litellm-contract.md#findings)):
 
 | Layer | What decides it | Control |
 | --- | --- | --- |
@@ -567,7 +563,7 @@ each is controlled, or that it is not
 | Comma-separated `model` on Chat | `route_request` sends an `acompletion` whose model contains a comma to every listed deployment (`abatch_completion`, `abatch_completion_fastest_response`) around the wrapper's admission | Refused with 400 `unsupported_model_list` before anything is sent; counted as `rejected_unsupported_model_list` in the status' top-level `counters` |
 | OpenAI client | `max_retries` | The router's own default is 0; the request key is removed |
 | Same-origin redirect (307) | The HTTP client follows redirects; there is no per-route switch | **Not controlled.** A redirect answers instead of processing the request, so the second send is its first accepted one, but it can cost an extra request against RPM |
-| Redirect to another origin | The same client would resend the request, and httpx drops only `Authorization`, so Azure's `api-key` would follow | **Credentials controlled, resend not.** `redirects` removes every credential header when the origin changes ([contract](litellm-contract.md#what-the-trace-disproved), finding 5); the redirect still costs a request on the target and is not admitted |
+| Redirect to another origin | The same client would resend the request, and httpx drops only `Authorization`, so Azure's `api-key` would follow | **Credentials controlled, resend not.** `redirects` removes every credential header when the origin changes ([contract](litellm-contract.md#findings), finding 5); the redirect still costs a request on the target and is not admitted |
 | Any other HTTP route | LiteLLM also serves `/v1/messages`, realtime sessions, administration and hundreds more, around the wrapper's admission | Refused with 404 before LiteLLM sees it (`client_routes`) |
 | WebSocket client | LiteLLM serves `/v1/responses`, realtime and other routes over WebSocket, around the wrapper's admission | Refused with 403 for every path before LiteLLM sees it (`websockets`) |
 | WebSocket redirect | LiteLLM opens a WebSocket to Azure itself when an HTTP request starts a realtime or live session; the `websockets` library follows a redirect to any host with every header | Those routes are not served, and the redirect is not followed (`websockets`); the connection fails with the redirect's status |
@@ -676,9 +672,9 @@ mid-stream failure that LiteLLM re-labelled; and an `httpx.HTTPStatusError` for 
 503 response is among its causes. The fourth fact exists because an error event inside a 200 stream can also produce
 a 503 error with the provider's-own-status record set. On the pinned version only
 the mid-stream wrapper (the third fact) tells it from a real 503
-([finding 8](litellm-contract.md#what-the-trace-disproved)); only a real HTTP
-response chains the client library's status error. The absence of client bytes is not evidence: a timeout, a
-dropped connection, a 500, 502 or 504, or an error after the first event may all
+([finding 8](litellm-contract.md#findings)); only a real HTTP
+response chains the client library's status error. A client that received no bytes
+does not prove a rejection: a timeout, a dropped connection, a 500, 502 or 504, or an error after the first event may all
 have executed. Anything else is settled and raised like any failure.
 
 The three hints (`Retry-After`, `retry-after-ms`, `x-ms-retry-after-ms`) set the
@@ -727,8 +723,8 @@ while no other live request has used it. A 429 reported late, when its retry is
 already streaming, is recognized by its exception.
 
 Whether a result is a stream is decided by whether it can be read, not by whether
-it has usage: a complete response may lack it. Who counted a stream's usage is
-not left to guesswork either. The server entry point wraps LiteLLM's estimator,
+it has usage: a complete response may lack it. The proxy also records who
+counted a stream's usage. The server entry point wraps LiteLLM's estimator,
 which is handed the stream's own request data, so that it leaves a mark there.
 That function is private to LiteLLM; the version is pinned, and the proxy does
 not start without it.
@@ -949,11 +945,6 @@ not exercise RPM limits, streams that outlast the window, or reordered
 responses. `tests/proxy/server/test_admission_stress.py` covers those with random workloads,
 but checks invariants (no grant against a known limit or after a deadline, no
 waiter without a wakeup, no reservation left behind), not throughput.
-
-An earlier version of this table, and the message of commit `1900ac3`, compared
-against a model in which each session retried on its own and reported about
-1,500 429s for the previous behaviour. That overstated the difference roughly
-sixfold.
 
 ## Limitations
 

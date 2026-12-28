@@ -2,7 +2,7 @@
 
 What the proxy does when a deployment runs out of capacity, how to see it, and
 which settings change it. For setup and daily use, the [README](../README.md) is
-enough. New to LiteLLM? Read [just enough LiteLLM](litellm-primer.md) first. The
+enough. The [LiteLLM primer](litellm-primer.md) explains the LiteLLM terms used here. The
 design and its reasons are in [admission-control.md](admission-control.md).
 
 ## How rate limiting works
@@ -73,7 +73,7 @@ are returned at once. The last two are deliberately cautious:
   differences. Images, files, tool schemas, reasoning, search results, citations and
   the context behind `previous_response_id` are reserved for but never cause a
   refusal. Nor does text when no tokenizer is available.
-- A wrong refusal is therefore unlikely, not impossible: Azure publishes neither its
+- A wrong refusal is unlikely but possible, because Azure publishes neither its
   tokenizer nor how it assembles a request.
 - They report the estimated input and the part relied on, output reservation,
   admission cost, effective TPM, context limit and reason, never request text.
@@ -106,7 +106,7 @@ are dropped, and the proxy refuses to start if the policy configures any.
   priority it earned by waiting.
 - **Exceptions.** A same-origin redirect and connection recovery in LiteLLM's HTTP
   layer cannot be switched off, and resend
-  [without a new admission](litellm-contract.md#what-the-trace-disproved). A redirect
+  [without a new admission](litellm-contract.md#findings). A redirect
   to another origin is followed [without any credential
   header](../README.md#credentials-and-configuration); the proxy refuses to start if
   the installed httpx no longer allows that guard.
@@ -197,7 +197,7 @@ direct Azure calls.
   events.
 
 Start with **queued utilization**, the blocking reason and reservation pressure. Low
-usage with an empty queue is not a missed opportunity. Read the
+usage with an empty queue only means that there was little demand. Read the
 [measurement and replay limits](admission-control.md#interpreting-telemetry) before
 changing policy.
 

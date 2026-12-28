@@ -1,7 +1,7 @@
 # MintWeir
 
 **Azure AI Foundry models in GitHub Copilot CLI and Codex CLI, with a queue in front of their rate
-limits.** A mint makes coins, and a weir regulates a river: MintWeir regulates the flow of tokens.
+limits.**
 
 Use one Copilot login and one `/model` picker. GitHub-hosted models use your
 Copilot plan; routes such as `litellm/astra` and `litellm/terra` use your Azure
@@ -12,7 +12,7 @@ change your default model or subscription.
 For Codex CLI, use a [separate Foundry profile](#use-a-foundry-profile-in-codex-cli)
 with the same proxy and deployments. Plain `codex` keeps its usual provider.
 
-This page is all you need to use the proxy:
+To get started:
 
 1. [Install](#install) the packages.
 2. **No Azure account yet, or no models in it:** [bootstrap a fresh subscription](#bootstrap-a-fresh-subscription).
@@ -24,7 +24,7 @@ Later:
 
 - **Requests wait or fail with 429:** [rate limits](#rate-limits).
 - **Manage the Azure account:** [keys, firewall, quota and deployments](#optional-azure-operations).
-- **What LiteLLM does underneath:** [just enough LiteLLM](docs/litellm-primer.md).
+- **How the proxy uses LiteLLM:** [LiteLLM primer](docs/litellm-primer.md).
 
 To change the code instead, start with [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -203,9 +203,9 @@ When a deployment changes in Azure, [sync the deployments](#sync-deployments-fro
 proxy, add `--port` to `configure`, `check` and `status`. After changing the port with `setup`, run
 `configure` again for each client.
 
-**Upgrading without a saved port:** the default was 4000 before version 0.4.0, and 55555 in it. If
-you never ran `setup`, the commands warn you that the port has changed; run `configure` again for
-each client, which also saves the port.
+**Upgrading without a saved port:** versions up to 0.3.0 used port 4000 by default. If you
+never ran `setup`, the commands warn you that the port has changed; run `configure` again for each
+client, which also saves the port.
 
 **Reusing an existing local key:** `--existing-proxy-key FILE` makes `start` serve with the
 key that an already-open session's provider reads, without creating or replacing it.
@@ -416,7 +416,7 @@ managed one. Other IP ranges, VNet rules and network access settings are preserv
 - Ownership is stored per account under `.local/foundry-firewall`. Avoid simultaneous firewall
   edits from other tools or checkouts.
 
-**Deployment is different from a firewall update.** [`main.bicep`](mintweir/data/main.bicep)
+**`deploy` also changes the firewall.** [`main.bicep`](mintweir/data/main.bicep)
 replaces the account's allow-list with the supplied egress IP and enables public network
 access and key authentication.
 
@@ -448,9 +448,8 @@ failures print a general message.
 | Capacity not allowed | `InvalidResourceProperties` when its message names a capacity; preflight: no valid size fits | Use a capacity within the model's minimum, maximum and step. `--max-quota` picks the largest valid one; with `--capacity N`, N must satisfy those limits. |
 | Azure data missing or inconsistent | preflight only | Check that the [Azure sign-in](#sign-in-to-azure) has access to the subscription and that the region name is right, then rerun. |
 
-Once the cause is fixed, rerun the same command. The output names the portal location because
-the quota page's address cannot be built and verified offline. It never includes keys,
-Azure's raw messages or request details, and nothing about the failure is saved.
+Once the cause is fixed, rerun the same command. The output never includes keys, Azure's raw
+messages or request details, and nothing about the failure is saved.
 
 ### Sync deployments from Azure
 

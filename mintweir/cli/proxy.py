@@ -90,9 +90,9 @@ def _port_or_saved(
 
     if not saved:
         print(
-            f"Warning: no port was saved, so this uses the default, {port}. Earlier "
-            "versions used 4000 or 55555. If you configured Copilot or Codex with "
-            "one of them, run 'mintweir configure' again for each.",
+            f"Warning: no port was saved, so this uses the default, {port}. Versions "
+            "up to 0.3.0 used 4000. If you configured Copilot or Codex with one of "
+            "them, run 'mintweir configure' again for each.",
             file=sys.stderr,
         )
     return port

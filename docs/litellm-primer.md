@@ -1,16 +1,16 @@
-# Just enough LiteLLM
+# LiteLLM primer
 
-LiteLLM is the server underneath this proxy. This page covers only the parts of it that
-matter here, for the pinned version 1.113.3.
+The proxy runs on LiteLLM. This page covers the parts of LiteLLM that the proxy uses, for the
+pinned version 1.113.3.
 
 - **Using the proxy?** Read parts 1 to 4.
 - **Changing it?** Read everything, then the [integration contract](litellm-contract.md).
 
-Each part has the same shape: **why** the concept exists, the **knobs** that configure it,
-and what happens to it **here**. In the diagrams, a thick teal border marks this project's
+Each part explains why a concept exists, lists the LiteLLM settings for it, and describes how this
+project uses it, under **Here**. In the diagrams, a thick teal border marks this project's
 code; everything else is LiteLLM or an external service.
 
-## The whole picture
+## Overview
 
 ```mermaid
 %%{init: {"flowchart": {"rankSpacing": 28}}}%%
@@ -35,7 +35,7 @@ flowchart TB
 | Router | finds the deployment behind a name | 4 |
 | Azure adapter | translates the request and sends it | 3 |
 
-The idea to remember: **LiteLLM connects, this project decides when to send.** The
+LiteLLM connects to Azure, and this project decides when each request is sent. The
 controller sits between two LiteLLM layers and sees every Responses and Chat request before
 the router does.
 
@@ -43,7 +43,7 @@ the router does.
 
 **Why:** clients speak one OpenAI-style API to one address, and never see the provider's key.
 
-| Knob | Meaning |
+| Setting | Meaning |
 | --- | --- |
 | `--host`, `--port`, `--num_workers` | where it listens, and with how many processes |
 | `general_settings.master_key` | the key that clients must send. It makes them administrators, so this proxy serves only [four routes](../README.md#credentials-and-configuration) |
@@ -51,7 +51,7 @@ the router does.
 
 **Here:**
 
-- `mintweir start` runs it on `127.0.0.1` with a local key. Your Azure key stays on its far side.
+- `mintweir start` runs it on `127.0.0.1` with a local key. Clients never receive the Azure key.
 - Always one worker: the rate-limit accounting lives in that process's memory.
 - `cancel_on_disconnect` is on, so a closed session leaves the queue.
 - Added: `/foundry/admission`, which `mintweir status` reads. Blocked: WebSockets, which would
@@ -112,7 +112,7 @@ A generated route looks like this:
     base_model: azure/MODEL          # the real model, for its known limits
 ```
 
-| Knob | Meaning |
+| Setting | Meaning |
 | --- | --- |
 | `model` prefix | picks the adapter: `azure/`, `openai/` and so on |
 | `os.environ/NAME` | read the value from the environment, not the file |
@@ -144,7 +144,7 @@ flowchart TB
 **Why:** in a large setup, several deployments share one name. The router spreads the load
 and avoids the broken ones.
 
-| Knob (`router_settings`) | Meaning | Default |
+| Setting (`router_settings`) | Meaning | Default |
 | --- | --- | --- |
 | `routing_strategy` | how to pick among deployments | `simple-shuffle` |
 | `allowed_fails`, `cooldown_time` | when to stop using a failing one, and for how long | 3, 5 seconds |
@@ -179,7 +179,7 @@ flowchart TB
 
 *Stock LiteLLM.*
 
-| Knob | Meaning |
+| Setting | Meaning |
 | --- | --- |
 | `num_retries` | the budget. A request's value beats the route's, which beats the router's (default 2) |
 | `retry_policy` | a budget per error class. It beats `num_retries`, unless the request asks for 0 |
@@ -210,7 +210,7 @@ flowchart TB
 
 *This project. "Early" means before any stream started. Limits on time and resends are left out.*
 
-- Your knob is `foundry_admission.max_retries`, not `num_retries`.
+- To change the number of resends, set `foundry_admission.max_retries`, not `num_retries`.
 - The policy sets LiteLLM's budgets to 0. The wrapper also strips retry and fallback keys from
   each request, because a client could otherwise turn them back on.
 - Startup fails if the policy configures a LiteLLM retry or fallback.
@@ -219,7 +219,7 @@ flowchart TB
 
 **Why:** stopping at your own limit is cheaper than being refused by the provider.
 
-| Knob | Meaning |
+| Setting | Meaning |
 | --- | --- |
 | `tpm`, `rpm` on a route | tokens and requests allowed per minute |
 | `enforce_model_rate_limits` | LiteLLM's optional limiter, which counts per clock minute |
@@ -230,7 +230,7 @@ flowchart TB
   requests all pass, and it frees everyone at the same minute boundary.
 - The controller reads the same `tpm` and `rpm`, but *reserves* capacity before sending. See
   [rate limiting](rate-limiting.md).
-- One leftover: LiteLLM limits parallel Chat calls per deployment, and derives that number from
+- LiteLLM still limits parallel Chat calls per deployment, and derives that number from
   `rpm`. Its refusal looks like an Azure 429.
 
 ## 7. Callbacks and usage
@@ -238,7 +238,7 @@ flowchart TB
 **Why:** a stream's token count is known only at its end, long after the call returned.
 Callbacks let other code react at that point.
 
-| Knob (`litellm_settings`) | Meaning |
+| Setting (`litellm_settings`) | Meaning |
 | --- | --- |
 | `callbacks` | objects whose hooks LiteLLM calls |
 | `turn_off_message_logging` | hide prompts and responses from callbacks |
@@ -263,9 +263,9 @@ flowchart TB
     class direct,success,failure ours
 ```
 
-- **Estimates look real.** If a stream reports no usage, LiteLLM fills in its own count. The
+- **Estimated usage:** if a stream reports no usage, LiteLLM fills in its own count. The
   proxy marks these, and keeps the reservation when Azure's count is missing.
-- **Callbacks can be late, repeated or absent.** Each attempt carries a private token, so a
+- **Late, repeated or missing callbacks:** each attempt carries a private token, so a
   callback settles its own attempt or nothing.
 - **Message logging is off**, so callbacks see a response's structure but not its text.
 
@@ -287,34 +287,19 @@ For developers. Everything is installed by
 Private parts can change in any release. That is why the version is pinned, and why an upgrade
 goes through the [upgrade gate](litellm-contract.md#upgrade-gate).
 
-## Check yourself
+## Common questions
 
-<details>
-<summary>You set <code>num_retries: 3</code> in the policy to survive 429s. What happens?</summary>
+**Can `num_retries` in the policy make the proxy retry 429s?** No, the proxy refuses to start with
+a value other than 0. Set `foundry_admission.max_retries` instead (part 5).
 
-The proxy refuses to start. Set `foundry_admission.max_retries` instead (part 5).
-</details>
+**Why is a new Azure deployment missing from `/model`?** Routes come from the snapshot. Run
+`mintweir sync-deployments`, restart the proxy, then run `mintweir configure` (part 2).
 
-<details>
-<summary>You created a deployment in Azure, but it is not in <code>/model</code>. Why?</summary>
+**Why does the proxy not try again after a timeout?** The request may have run, so sending it again
+could run it twice. A 429 or an early 503 is safe to resend, because Azure refused it (part 5).
 
-Routes come from the snapshot. Run `mintweir sync-deployments`, restart the proxy, then run
-`mintweir configure` (part 2).
-</details>
-
-<details>
-<summary>Azure times out. Why does the proxy not try again?</summary>
-
-The request may have run, so sending it again could run it twice. A 429 or an early 503 is
-safe to resend, because Azure refused it (part 5).
-</details>
-
-<details>
-<summary>Why not run four workers for more speed?</summary>
-
-Each would spend the whole budget on its own, so Azure would see up to four times the limit
-(part 1).
-</details>
+**Can the proxy run several workers?** No. Each would spend the whole budget on its own, so Azure
+would see a multiple of the limit (part 1).
 
 ## Further reading
 
