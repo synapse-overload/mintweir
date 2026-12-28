@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from mintweir.shared import paths
-from mintweir.shared.private_files import _reject_links, atomic_write
+from mintweir.shared.private_files import atomic_write, read_json
 
 # The highest port that no system hands out by itself: Linux gives programs that
 # ask for any port one from 32768 up, and Windows and macOS from 49152 up. One of
@@ -27,18 +27,10 @@ def _read() -> dict[str, Any]:
     A damaged file is an error: silently serving on another port would leave
     the configured clients without a proxy.
     """
-    path = settings_path()
     try:
-        _reject_links(path)
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return {}
+        return read_json(settings_path()) or {}
     except ValueError:
-        data = None
-
-    if not isinstance(data, dict):
-        raise _invalid()
-    return data
+        raise _invalid() from None
 
 
 def _invalid() -> ValueError:
@@ -47,10 +39,15 @@ def _invalid() -> ValueError:
     )
 
 
+def is_port(value: object) -> bool:
+    """Whether a program can listen on this port, and clients can be given it."""
+    return type(value) is int and 1 <= value <= 65535
+
+
 def saved_port() -> int:
     """Return the port that setup saved, or the default."""
-    port = _read().get("port", DEFAULT_PORT)
-    if type(port) is not int or not 1 <= port <= 65535:
+    port: int = _read().get("port", DEFAULT_PORT)
+    if not is_port(port):
         raise _invalid()
     return port
 

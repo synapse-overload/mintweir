@@ -1,6 +1,6 @@
 """The server's process, for start and launch: its port, environment and end."""
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 import os
 from pathlib import Path
@@ -8,9 +8,13 @@ import signal
 import socket
 import subprocess
 import sys
+from typing import Any
 
 from mintweir.proxy.address import HOST, port_unavailable
 from mintweir.proxy.server.main import LISTENER_VARIABLE
+from mintweir.shared import paths
+
+SERVER_MODULE = "mintweir.proxy.server.main"
 
 # The first descriptor that systemd passes to a service.
 SYSTEMD_DESCRIPTOR = 3
@@ -118,6 +122,25 @@ def descriptors(listener: socket.socket | None) -> tuple[int, ...]:
 def listener_variable(listener: socket.socket | None) -> dict[str, str]:
     """Tell the server which descriptor to serve on; see LISTENER_VARIABLE."""
     return {} if listener is None else {LISTENER_VARIABLE: str(listener.fileno())}
+
+
+def start_server(
+    config: Path,
+    port: int,
+    environment: dict[str, str],
+    *,
+    command: Sequence[str] = (sys.executable, "-m", SERVER_MODULE),
+    **options: Any,
+) -> subprocess.Popen[bytes]:
+    """Start LiteLLM on a port that it takes over from this process."""
+    with own_port(port) as listener:
+        return subprocess.Popen(
+            [*command, *server_arguments(config, port)],
+            env=environment | listener_variable(listener),
+            cwd=paths.IMPORT_ROOT,
+            pass_fds=descriptors(listener),
+            **options,
+        )
 
 
 def stop_proxy(process: subprocess.Popen[bytes]) -> None:

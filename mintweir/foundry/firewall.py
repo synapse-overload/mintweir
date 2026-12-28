@@ -13,7 +13,7 @@ The state file holds two things:
 
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
-from dataclasses import dataclass
+from dataclasses import astuple, dataclass
 import hashlib
 import ipaddress
 import json
@@ -60,9 +60,7 @@ def replace_rule(options: FirewallOptions) -> None:
     target = resolve_target(options.account)
     ip = update(
         paths.state_root(),
-        target.subscription,
-        target.resource_group,
-        target.name,
+        target,
         public_ip=options.public_ip,
         old_ip=options.old_ip,
         keep_existing=options.keep_existing,
@@ -74,16 +72,13 @@ def replace_rule(options: FirewallOptions) -> None:
 
 
 @contextmanager
-def deployment(
-    root: Path, subscription: str, resource_group: str, name: str, ip: str
-) -> Iterator[Callable[[], str]]:
+def deployment(root: Path, account: Target, ip: str) -> Iterator[Callable[[], str]]:
     """Lock the account and journal the ARM request just before submission.
 
     Yields a function that records the request and returns the ARM deployment
     name to use. A deployment counts as successful if the block exits normally.
     """
-    account = Target(subscription, resource_group, name)
-    target = _target(subscription, resource_group, name)
+    target = _target(account)
     address = foundry.ipv4(ip)
     path = _state_path(root, target)
 
@@ -113,9 +108,7 @@ def deployment(
 
 def update(
     root: Path,
-    subscription: str,
-    resource_group: str,
-    name: str,
+    account: Target,
     public_ip: str | None = None,
     old_ip: str | None = None,
     *,
@@ -130,8 +123,7 @@ def update(
     With keep_existing, a first rule for this machine is added next to rules that
     may belong to other machines, instead of asking which one it replaces.
     """
-    account = Target(subscription, resource_group, name)
-    target = _target(subscription, resource_group, name)
+    target = _target(account)
     if old_ip is not None:
         old_ip = foundry.ipv4(old_ip)
     new = foundry.egress_ip(public_ip)
@@ -159,9 +151,9 @@ def is_allowed(account: Target, address: str) -> bool:
 # --- State file ---------------------------------------------------------------
 
 
-def _target(subscription: str, resource_group: str, name: str) -> list[str]:
-    # Resolve/validate the Azure account flags in the CLI before entering this module.
-    return [value.casefold() for value in (subscription, resource_group, name)]
+def _target(account: Target) -> list[str]:
+    """Return one spelling of the account, because Azure ignores case."""
+    return [value.casefold() for value in astuple(account)]
 
 
 def _state_path(root: Path, target: list[str]) -> Path:
@@ -183,26 +175,21 @@ def _save(
 
 def _load(path: Path, target: list[str]) -> State | None:
     """Read the account's state, or None if there is none yet."""
-    private_files._reject_links(path)
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        _check_state(data, target)
-    except FileNotFoundError:
-        return None
+        state = private_files.read_json(path)
+        if state is not None:
+            _check_state(state, target)
     except ValueError, TypeError, KeyError, foundry.FoundryError:
         raise foundry.FoundryError(
             "Invalid firewall state; refusing to guess managed IP."
         ) from None
-
-    state: State = data
     return state
 
 
-def _check_state(data: Any, target: list[str]) -> None:
+def _check_state(data: State, target: list[str]) -> None:
     """Raise if the state is malformed or describes another account."""
     if (
-        not isinstance(data, dict)
-        or data.get("version") not in STATE_VERSIONS
+        data.get("version") not in STATE_VERSIONS
         or data.get("target") != target
         or set(data) != {"version", "target", "managed", "pending"}
     ):

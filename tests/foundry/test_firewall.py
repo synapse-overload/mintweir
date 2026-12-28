@@ -23,6 +23,7 @@ SUB, GROUP, NAME = (
     "my-foundry",
 )
 OLD, NEW = "8.8.8.8", "1.1.1.1"
+TARGET = foundry_account.Target(SUB, GROUP, NAME)
 OMITTED = object()
 ACCOUNT_ID = (
     f"/subscriptions/{SUB}/resourceGroups/{GROUP}"
@@ -135,14 +136,16 @@ class FirewallTests(unittest.TestCase):
         self.enterContext(mock.patch.object(foundry_deploy, "register_providers"))
 
     def update(self, **kwargs):
-        return firewall.update(self.root, SUB, GROUP, NAME, **kwargs)
+        return firewall.update(self.root, TARGET, **kwargs)
 
     def remember(self, ip=OLD):
-        with firewall.deployment(self.root, SUB, GROUP, NAME, ip) as begin:
+        with firewall.deployment(self.root, TARGET, ip) as begin:
             begin()
 
     def state_path(self, group=GROUP):
-        return firewall._state_path(self.root, firewall._target(SUB, group, NAME))
+        return firewall._state_path(
+            self.root, firewall._target(foundry_account.Target(SUB, group, NAME))
+        )
 
     def test_add_before_remove_and_preserve_acl_and_idempotence(self):
         self.remember()
@@ -288,21 +291,21 @@ class FirewallTests(unittest.TestCase):
                     azure = FakeAzure([{"value": OLD + "/32"}, {"value": "9.9.9.0/24"}])
 
                     with mock.patch.object(transport, "request", side_effect=azure):
-                        with firewall.deployment(root, SUB, GROUP, NAME, OLD) as begin:
+                        with firewall.deployment(root, TARGET, OLD) as begin:
                             begin()
 
                         azure.fail = (action, when)
 
                         with self.assertRaises(FoundryError):
-                            firewall.update(root, SUB, GROUP, NAME, public_ip=NEW)
+                            firewall.update(root, TARGET, public_ip=NEW)
 
                         if action == "add":
                             self.assertIn({"value": OLD + "/32"}, azure.acl["ipRules"])
 
                         with self.assertRaises(FoundryError):
-                            firewall.update(root, SUB, GROUP, NAME, public_ip="4.2.2.2")
+                            firewall.update(root, TARGET, public_ip="4.2.2.2")
 
-                        firewall.update(root, SUB, GROUP, NAME, public_ip=NEW)
+                        firewall.update(root, TARGET, public_ip=NEW)
 
                     self.assertEqual(
                         azure.acl["ipRules"],
@@ -349,7 +352,7 @@ class FirewallTests(unittest.TestCase):
 
         with (
             self.assertRaises(KeyboardInterrupt),
-            firewall.deployment(self.root, SUB, GROUP, NAME, ip) as begin,
+            firewall.deployment(self.root, TARGET, ip) as begin,
         ):
             deployment_name = begin()
             raise KeyboardInterrupt
@@ -457,6 +460,13 @@ class FirewallTests(unittest.TestCase):
 
             self.assertEqual(self.azure.calls, [])
 
+    def test_an_empty_state_file_is_damaged_rather_than_missing(self):
+        self.remember()
+        self.state_path().write_text("null", encoding="utf-8")
+
+        with self.assertRaisesRegex(FoundryError, "refusing to guess"):
+            self.update(public_ip=NEW)
+
     def test_invalid_inputs_and_target_isolation(self):
         for bad in (
             "127.0.0.1",
@@ -476,7 +486,10 @@ class FirewallTests(unittest.TestCase):
 
         self.assertEqual(
             firewall._state_path(
-                self.root, firewall._target(SUB.upper(), GROUP.lower(), NAME.upper())
+                self.root,
+                firewall._target(
+                    foundry_account.Target(SUB.upper(), GROUP.lower(), NAME.upper())
+                ),
             ),
             self.state_path(),
         )
@@ -634,7 +647,7 @@ class FirewallTests(unittest.TestCase):
 
         with (
             self.assertRaises(KeyboardInterrupt),
-            firewall.deployment(self.root, SUB, GROUP, NAME, existing) as begin,
+            firewall.deployment(self.root, TARGET, existing) as begin,
         ):
             deployment_name = begin()
             raise KeyboardInterrupt

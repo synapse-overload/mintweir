@@ -19,7 +19,7 @@ import time
 from typing import TYPE_CHECKING, Any
 
 from mintweir.shared import paths
-from mintweir.shared.private_files import _reject_links, atomic_write
+from mintweir.shared.private_files import atomic_write, read_json, reject_links
 
 if TYPE_CHECKING:
     from azure.core.credentials import AccessToken, TokenCredential
@@ -68,18 +68,15 @@ def login_path() -> Path:
 
 def _read_login() -> dict[str, str] | None:
     """Return the saved sign-in, or None if there is none."""
-    path = login_path()
     try:
-        _reject_links(path)
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return None
+        data = read_json(login_path())
     except OSError, ValueError:
-        data = None
+        data = {}
 
+    if data is None:
+        return None
     if (
-        not isinstance(data, dict)
-        or set(data) != {"method", "tenant", "cache"}
+        set(data) != {"method", "tenant", "cache"}
         or any(not isinstance(value, str) for value in data.values())
         or data["method"] not in METHODS
     ):
@@ -235,7 +232,7 @@ def login(options: LoginOptions) -> None:
 def logout() -> None:
     """Forget the saved sign-in, including its refresh token."""
     path = login_path()
-    _reject_links(path)
+    reject_links(path)
     try:
         path.unlink()
     except FileNotFoundError:

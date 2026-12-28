@@ -20,7 +20,10 @@ from mintweir.shared import paths
 
 type Decorator = Callable[[Callable[..., Any]], Callable[..., Any]]
 
-FILE = click.Path(path_type=Path)
+# Whether a file can be read is for the command to find out: a user of a system-wide
+# proxy may not read its credentials, and gets advice instead of a usage error.
+FILE = click.Path(path_type=Path, readable=False)
+PORT = click.IntRange(1, 65535)
 
 
 # --- Commands -----------------------------------------------------------------
@@ -79,7 +82,12 @@ def run(group: click.Group, argv: list[str] | None, program: str) -> int:
     # in arguments that it reads itself, also in those meant for Copilot.
     arguments = sys.argv[1:] if argv is None else argv
     try:
-        status = group.main(arguments, prog_name=program, standalone_mode=False)
+        status = group.main(
+            arguments,
+            prog_name=program,
+            standalone_mode=False,
+            help_option_names=["--help", "-h"],
+        )
     except click.ClickException as error:
         error.show()
         return error.exit_code

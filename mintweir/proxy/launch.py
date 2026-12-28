@@ -12,6 +12,7 @@ import sys
 import sysconfig
 from tempfile import TemporaryDirectory
 import time
+from typing import Any
 
 from mintweir.proxy.address import HOST, base_url, launch_port
 from mintweir.proxy.check import check_models
@@ -20,16 +21,14 @@ from mintweir.proxy.clients.copilot import provider_entries
 from mintweir.proxy.config import models_for, prepare_proxy, write_config
 from mintweir.proxy.credentials import proxy_key
 from mintweir.proxy.process import (
+    SERVER_MODULE,
     clean_exit_on_sigterm,
-    descriptors,
-    listener_variable,
-    own_port,
-    server_arguments,
     set_proxy_runtime,
+    start_server,
     stop_proxy,
 )
 from mintweir.shared import paths
-from mintweir.shared.private_files import _reject_links, atomic_write
+from mintweir.shared.private_files import atomic_write, reject_links
 from mintweir.shared.upstream_credentials import BASE_VAR, KEY_VAR
 
 STARTUP_TIMEOUT_SECONDS = 60
@@ -72,7 +71,7 @@ def launch(options: LaunchOptions) -> int:
     port = launch_port(options.port)
 
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
-    _reject_links(home)
+    reject_links(home)
 
     with (
         clean_exit_on_sigterm(),
@@ -143,7 +142,7 @@ def _isolated_home(home: Path) -> Path:
     if home.resolve() == (Path.home() / ".copilot").resolve():
         raise ValueError("Choose an isolated Copilot home, not the default ~/.copilot.")
 
-    _reject_links(home)
+    reject_links(home)
     return home
 
 
@@ -164,36 +163,34 @@ def _spawn_proxy(
     config_path: Path, port: int, environment: dict[str, str]
 ) -> subprocess.Popen[bytes]:
     """Start a silent LiteLLM process in its own process group."""
-    command = [sys.executable, "-m", "mintweir.proxy.server.main"]
-    new_group = 0
+    options: dict[str, Any] = {"start_new_session": True}
 
     if sys.platform == "win32":
-        new_group = subprocess.CREATE_NEW_PROCESS_GROUP
         # Bypass the venv redirector but still process its site-packages .pth
         # files (e.g. pywin32).
         bootstrap = (
             "import site, sys; site.addsitedir(sys.argv.pop(1)); "
-            "from mintweir.proxy.server.main import main; main()"
+            f"from {SERVER_MODULE} import main; main()"
         )
-        command = [
-            sys._base_executable,  # type: ignore[attr-defined]
-            "-c",
-            bootstrap,
-            sysconfig.get_path("purelib"),
-        ]
+        options = {
+            "creationflags": subprocess.CREATE_NEW_PROCESS_GROUP,
+            "command": [
+                sys._base_executable,  # type: ignore[attr-defined]
+                "-c",
+                bootstrap,
+                sysconfig.get_path("purelib"),
+            ],
+        }
 
-    with own_port(port) as listener:
-        return subprocess.Popen(
-            [*command, *server_arguments(config_path, port)],
-            env=environment | listener_variable(listener),
-            cwd=paths.IMPORT_ROOT,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.STDOUT,
-            start_new_session=sys.platform != "win32",
-            creationflags=new_group,
-            pass_fds=descriptors(listener),
-        )
+    return start_server(
+        config_path,
+        port,
+        environment,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.STDOUT,
+        **options,
+    )
 
 
 def wait_for_proxy(

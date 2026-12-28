@@ -13,7 +13,7 @@ from typing import BinaryIO
 from uuid import uuid4
 
 from mintweir.shared import paths
-from mintweir.shared.private_files import _reject_links
+from mintweir.shared.private_files import reject_links
 
 _QUEUE_SIZE = 1024
 _MAX_BYTES = 8 * 1024 * 1024
@@ -31,7 +31,7 @@ def _prune(directory: Path) -> None:
     with suppress(OSError):
         for run in directory.glob("run-" + "[0-9a-f]" * 32):
             with suppress(OSError):
-                _reject_links(run)
+                reject_links(run)
                 for path in run.glob("[0-9]" * 8 + ".jsonl"):
                     with suppress(OSError):
                         if path.lstat().st_mtime < cutoff:
@@ -71,11 +71,11 @@ class _Writer:
             line = (json.dumps(record, allow_nan=False) + "\n").encode()
             if self.stream is None or self.size + len(line) > _MAX_BYTES:
                 self.close()
-                _reject_links(self.directory)
+                reject_links(self.directory)
                 if not self.segment:
                     # A private directory protects inherited Windows permissions.
                     self.directory.mkdir(mode=0o700, parents=True)
-                    _reject_links(self.directory)
+                    reject_links(self.directory)
                 self.segment += 1
                 path = self.directory / f"{self.segment:08d}.jsonl"
                 self.stream = open(  # noqa: SIM115 - closed on rotation and shutdown

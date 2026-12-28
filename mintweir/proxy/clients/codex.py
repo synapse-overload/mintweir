@@ -12,7 +12,7 @@ from typing import Any
 import tomlkit
 from tomlkit.toml_document import TOMLDocument
 
-from mintweir.shared.private_files import _reject_links, atomic_write, exclusive_lock
+from mintweir.shared.private_files import atomic_write, exclusive_lock, reject_links
 
 PROVIDER = "litellm-foundry"
 
@@ -101,7 +101,7 @@ def _header(profile: TOMLDocument, catalog: str) -> str:
 
 
 def _read(path: Path) -> str | None:
-    _reject_links(path)
+    reject_links(path)
     return path.read_text(encoding="utf-8", newline="") if path.exists() else None
 
 

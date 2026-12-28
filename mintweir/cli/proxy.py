@@ -11,6 +11,7 @@ import yaml
 
 from mintweir.cli.options import (
     FILE,
+    PORT,
     Command,
     CommandGroup,
     Decorator,
@@ -108,7 +109,7 @@ connection_flags = together(
     ),
     click.option(
         "--port",
-        type=click.IntRange(1, 65535),
+        type=PORT,
         callback=_port_or_saved,
         help=(
             "Loopback port (default: the one saved by 'mintweir setup', or "

@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 from typing import Any
 
-from mintweir.shared.private_files import _reject_links, atomic_write
+from mintweir.shared.private_files import atomic_write, read_json
 from mintweir.shared.upstream_credentials import responses_endpoint
 
 # Azure rate-limit rule keys, mapped to LiteLLM's parameter names.
@@ -177,13 +177,10 @@ def save_snapshot(
 
 def load_snapshot(root: Path, endpoint: str) -> dict[str, Any] | None:
     """Return the validated snapshot for an endpoint, or None if never synced."""
-    path = snapshot_path(root, endpoint)
     try:
-        _reject_links(path)
-        snapshot: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
-        _check_snapshot(snapshot, endpoint)
-    except FileNotFoundError:
-        return None
+        snapshot = read_json(snapshot_path(root, endpoint))
+        if snapshot is not None:
+            _check_snapshot(snapshot, endpoint)
     except KeyError, TypeError, AttributeError, ValueError:
         raise ValueError(
             "Invalid, outdated, or mismatched deployment snapshot; "

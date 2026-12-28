@@ -13,7 +13,7 @@ import shlex
 from typing import Any
 from urllib.parse import urlsplit
 
-from mintweir.shared.private_files import _reject_links
+from mintweir.shared.private_files import reject_links
 
 BASE_VAR = "AZURE_OPENAI_BASE_URL"
 KEY_VAR = "AZURE_OPENAI_API_KEY"
@@ -38,7 +38,7 @@ def saved_credentials(directory: Path, names: Iterable[str]) -> dict[str, Any] |
     for name in names:
         path = directory / name
         try:
-            _reject_links(path)
+            reject_links(path)
             return read_credentials(path)
         except FileNotFoundError:
             continue

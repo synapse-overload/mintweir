@@ -109,7 +109,7 @@ def port_value(value: str) -> int:
     except ValueError:
         port = 0
 
-    if not 1 <= port <= 65535:
+    if not settings.is_port(port):
         raise ValueError("must be a number between 1 and 65535")
     return port
 

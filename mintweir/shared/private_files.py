@@ -2,19 +2,38 @@
 
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
+import json
 import os
 from pathlib import Path
 import sys
 import tempfile
+from typing import Any
 
 from mintweir.shared import system_state
 
 
-def _reject_links(path: Path) -> None:
+def reject_links(path: Path) -> None:
     """Refuse a path that passes through a symbolic link or Windows junction."""
     for component in reversed((path, *path.parents)):
         if component.is_symlink() or os.path.isjunction(component):
             raise OSError(f"Refusing symbolic link or junction: {component}")
+
+
+def read_json(path: Path) -> dict[str, Any] | None:
+    """Read a JSON object that this project wrote, or return None without a file.
+
+    Raises ValueError for anything else, also for ``null``: a damaged file must
+    never pass for one that was not written yet.
+    """
+    reject_links(path)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+
+    if not isinstance(data, dict):
+        raise ValueError(f"Expected a JSON object in {path}.")
+    return data
 
 
 def atomic_write(path: Path, text: str, *, replace: bool = True) -> None:
@@ -28,9 +47,9 @@ def atomic_write(path: Path, text: str, *, replace: bool = True) -> None:
     checked = path if replace else path.parent
 
     # Check before and after creating the parent, in case it appeared as a link.
-    _reject_links(path.parent)
+    reject_links(path.parent)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    _reject_links(checked)
+    reject_links(checked)
 
     with tempfile.TemporaryDirectory(prefix=".private-", dir=path.parent) as directory:
         source = Path(directory) / "content"
@@ -39,7 +58,7 @@ def atomic_write(path: Path, text: str, *, replace: bool = True) -> None:
         system_state.share(source, path)
 
         # Check once more immediately before publishing.
-        _reject_links(checked)
+        reject_links(checked)
         if replace:
             os.replace(source, path)
         else:
@@ -62,14 +81,14 @@ def _write_new_file(path: Path, text: str) -> None:
 @contextmanager
 def exclusive_lock(path: Path) -> Iterator[None]:
     """Serialize local writers; the OS releases the lock even if the process dies."""
-    _reject_links(path)
+    reject_links(path)
 
     if not path.exists():
         # FileExistsError: another writer created the lock file first.
         with suppress(FileExistsError):
             atomic_write(path, "0", replace=False)
 
-    _reject_links(path)
+    reject_links(path)
 
     with path.open("r+b") as stream:
         try:

@@ -48,9 +48,7 @@ def deploy(options: DeployOptions) -> None:
 
     journal = firewall.deployment(
         paths.state_root(),
-        target.subscription,
-        target.resource_group,
-        target.name,
+        target,
         public_ip,
     )
     with journal as begin_deployment:

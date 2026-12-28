@@ -2,13 +2,17 @@
 
 import contextlib
 import io
+from pathlib import Path
+import tempfile
 from typing import Any
 import unittest
+from unittest.mock import patch
 
 import click
 
 from mintweir import cli
-from mintweir.cli.options import flag_names
+from mintweir.cli import foundry, proxy
+from mintweir.cli.options import FILE, flag_names
 
 REQUIRED = object()
 
@@ -125,6 +129,30 @@ class FlagTests(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()) as errors:
             self.assertEqual(cli.main(["target", "--sub", "x"]), 2)
         self.assertIn("--sub", errors.getvalue())
+
+    def test_both_help_flags_work_everywhere(self):
+        calls: list[tuple[Any, list[str]]] = [
+            (cli.main, []),
+            (foundry.main, []),
+            (proxy.main, []),
+        ]
+        calls += [(cli.main, [name]) for name in cli.commands.commands]
+        for main, argv in calls:
+            for flag in ("-h", "--help"):
+                with (
+                    self.subTest(main=main.__module__, argv=[*argv, flag]),
+                    contextlib.redirect_stdout(io.StringIO()) as output,
+                ):
+                    self.assertEqual(main([*argv, flag]), 0)
+                    self.assertIn("Usage:", output.getvalue())
+
+    def test_an_unreadable_file_is_left_to_the_command(self):
+        # Root may read any file, so the refusal is simulated.
+        with (
+            tempfile.NamedTemporaryFile() as file,
+            patch("os.access", return_value=False),
+        ):
+            self.assertEqual(FILE.convert(file.name, None, None), Path(file.name))
 
     def test_flags_that_exclude_each_other_are_usage_errors(self):
         for argv in (
