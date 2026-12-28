@@ -11,8 +11,9 @@ Two controls close this:
   connection. It covers the whole protocol, because LiteLLM has many such routes
   and an upgrade can add more.
 - ``refuse_redirect`` stops LiteLLM's own connections from following a redirect.
-  It is still needed: the HTTP routes that start a realtime or live session make
-  LiteLLM open a WebSocket to Azure itself.
+  The HTTP routes that start a realtime or live session make LiteLLM open one to
+  Azure itself. ``foundry_client_routes`` does not serve those routes, so this is
+  the second barrier.
 
 ``install`` fails loudly if ``websockets`` changed, so an upgrade can never
 silently drop the protection.

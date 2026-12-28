@@ -10,7 +10,9 @@ if [ -d /run/systemd/system ]; then
     systemctl daemon-reload
     # Only a service that is already running gets the new version. A new
     # installation has nothing to serve before "mintweir setup".
-    systemctl try-restart mintweir.service || true
+    MINTWEIR_STATE_DIR=/var/lib/mintweir \
+        /usr/lib/mintweir/bin/python3 -I -m mintweir.system_service ||
+        echo "The service was not restarted. Run 'sudo mintweir setup'."
 else
     echo "systemd is not running; start the proxy with 'mintweir start'."
 fi

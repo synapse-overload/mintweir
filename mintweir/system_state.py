@@ -8,7 +8,6 @@ sign-in, which can manage the whole account, stays with root.
 
 import os
 from pathlib import Path
-import subprocess
 import sys
 
 from . import paths
@@ -17,9 +16,6 @@ STATE = Path("/var/lib/mintweir")
 SERVICE = "mintweir.service"
 SERVICE_GROUP = "mintweir"
 CLIENT_GROUP = "mintweir-users"
-
-# systemd documents this directory as the way to tell that it is running.
-SYSTEMD_RUNNING = Path("/run/systemd/system")
 
 
 def in_use() -> bool:
@@ -87,26 +83,3 @@ def use_advice(command: str) -> str:
         f"Only members of the {CLIENT_GROUP} group can use the system-wide proxy. "
         f"Run 'sudo usermod -aG {CLIENT_GROUP} YOUR_USER', then sign in again."
     )
-
-
-def restart_service() -> bool:
-    """Enable the service and restart it with the new configuration.
-
-    Returns False where there is no service to manage: a private setup, or a
-    container without systemd. Waits until the proxy accepts requests.
-    """
-    if not in_use() or not SYSTEMD_RUNNING.is_dir():
-        return False
-
-    for action in ("enable", "restart"):
-        result = subprocess.run(
-            ["systemctl", action, SERVICE],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            check=False,
-        )
-        if result.returncode:
-            raise OSError(
-                f"Could not {action} the service; see 'journalctl -u {SERVICE}'."
-            )
-    return True

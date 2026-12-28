@@ -300,6 +300,7 @@ def application_package(prefix: Path, version: str, runtime: str) -> dict[str, o
             file(PACKAGING / f"{NAME}.sh", f"/usr/bin/{NAME}", 0o755),
             file(ROOT / "LICENSE", f"/usr/share/doc/{NAME}/LICENSE"),
             file(units / f"{NAME}.service", f"/usr/lib/systemd/system/{NAME}.service"),
+            file(units / f"{NAME}.socket", f"/usr/lib/systemd/system/{NAME}.socket"),
             file(units / f"{NAME}.sysusers", f"/usr/lib/sysusers.d/{NAME}.conf"),
             file(units / f"{NAME}.tmpfiles", f"/usr/lib/tmpfiles.d/{NAME}.conf"),
         ],

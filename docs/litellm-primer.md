@@ -46,7 +46,7 @@ the router does.
 | Knob | Meaning |
 | --- | --- |
 | `--host`, `--port`, `--num_workers` | where it listens, and with how many processes |
-| `general_settings.master_key` | the key that clients must send |
+| `general_settings.master_key` | the key that clients must send. It makes them administrators, so this proxy serves only [four routes](../README.md#credentials-and-configuration) |
 | `general_settings.cancel_on_disconnect` | stop the upstream call when the client leaves |
 
 **Here:**
@@ -281,6 +281,8 @@ For developers. Everything is installed by
 | Usage estimator | wrapped, private | tell estimates from Azure's counts |
 | HTTP redirects (httpx) | wrapped, private | keep keys from following a redirect elsewhere |
 | WebSockets | refused | admission covers HTTP only |
+| Other HTTP routes | refused | the proxy key would open LiteLLM's administration, and with it the Azure key |
+| Listening (uvicorn) | wrapped | the port is taken before LiteLLM loads, so that no other program can take it |
 
 Private parts can change in any release. That is why the version is pinned, and why an upgrade
 goes through the [upgrade gate](litellm-contract.md#upgrade-gate).

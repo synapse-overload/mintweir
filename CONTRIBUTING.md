@@ -34,8 +34,15 @@ system service, from `/var/lib/mintweir`, under its own account.
 - **`private_files.atomic_write` sets the access** before a file appears, using the list in
   `system_state.py`. A new shared file must be added there; anything else stays private to root.
 - **The service never changes the firewall.** That needs the Azure sign-in, which it cannot read.
-- **`Type=notify`:** the proxy tells systemd when its port accepts connections. LiteLLM can take
-  over half a minute to load on a small computer.
+- **systemd holds the port** (`mintweir.socket`), and the service receives it. Clients send their key
+  and prompts to whatever listens there, so the port must not be free while the service starts,
+  restarts or fails. `system_service.py` writes the port chosen in `setup` to a drop-in file, and gives
+  the socket to a service that an earlier version set up. Without systemd, `start` opens the port
+  itself before it starts LiteLLM.
+- **`Type=notify`:** the proxy tells systemd when it answers requests. LiteLLM can take over half a
+  minute to load on a small computer.
+- **The proxy key is LiteLLM's master key**, so `foundry_client_routes.py` serves only the routes that
+  clients need. LiteLLM's administration routes would give the Azure key to any member of the group.
 - **Containers** without systemd run the same `setup`, then `mintweir start` in the
   foreground.
 

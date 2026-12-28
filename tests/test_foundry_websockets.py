@@ -5,7 +5,6 @@ import contextlib
 import json
 import os
 from pathlib import Path
-import socket
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -20,7 +19,7 @@ import websockets
 from websockets.asyncio import client as websocket_client
 from websockets.exceptions import InvalidStatus
 
-from mintweir import foundry_websockets
+from mintweir import foundry_websockets, proxy
 
 ROOT = Path(__file__).resolve().parents[1]
 PROXY_KEY = "sk-synthetic-local-only"
@@ -49,6 +48,7 @@ class Origin:
     def __init__(self, location: str | None = None) -> None:
         self.location = location
         self.requests: list[tuple[str, bool]] = []
+        self.connections = 0
 
     async def start(self) -> None:
         self.server = await asyncio.start_server(self.answer, "127.0.0.1", 0)
@@ -57,6 +57,7 @@ class Origin:
     async def answer(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
+        self.connections += 1
         with contextlib.suppress(asyncio.IncompleteReadError, ConnectionError):
             head = (await reader.readuntil(b"\r\n\r\n")).decode()
             method = head.partition(" ")[0]
@@ -177,19 +178,29 @@ class MiddlewareTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reached, ["http"])
 
 
-class ServerTests(OriginCase):
+class ProxyServer:
     """The real entry point, in its own process, with a synthetic upstream."""
 
-    async def start(self) -> str:
-        folder = self.enterContext(TemporaryDirectory())
-        CONFIG["model_list"][0]["litellm_params"]["api_base"] = (  # type: ignore[index]
-            f"http://127.0.0.1:{self.azure.port}"
+    # Without the control in foundry_client_routes, to test the one behind it.
+    EVERY_ROUTE = (
+        "from mintweir import foundry_client_routes, foundry_proxy_server;"
+        "foundry_client_routes.install = lambda app: None;"
+        "foundry_proxy_server.main()"
+    )
+
+    def __init__(self, test: unittest.TestCase, azure_port: int) -> None:
+        self.test = test
+        self.azure_port = azure_port
+
+    async def start(self, *, every_route: bool = False) -> str:
+        folder = self.test.enterContext(TemporaryDirectory())
+        document = json.loads(json.dumps(CONFIG))
+        document["model_list"][0]["litellm_params"]["api_base"] = (
+            f"http://127.0.0.1:{self.azure_port}"
         )
         config = Path(folder, "config.json")
-        config.write_text(json.dumps(CONFIG), encoding="utf-8")
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            port = probe.getsockname()[1]
+        config.write_text(json.dumps(document), encoding="utf-8")
+        port = proxy.launch_port(0)
 
         # Settings of the person running the tests must not reach the server.
         kept = ("PATH", "SYSTEMROOT", "TEMP", "TMP", "LANG")
@@ -201,62 +212,89 @@ class ServerTests(OriginCase):
             "PYTHONUTF8": "1",
             "LITELLM_LOCAL_MODEL_COST_MAP": "True",
             "NO_PROXY": "127.0.0.1,localhost",
+            "AZURE_API_KEY": AZURE_KEY,
         }
-        self.log = self.enterContext(Path(folder, "log").open("w+", encoding="utf-8"))
-        server = subprocess.Popen(
-            [
-                *(sys.executable, "-m", "mintweir.foundry_proxy_server"),
-                *("--config", str(config), "--host", "127.0.0.1", "--port", str(port)),
-            ],
-            cwd=folder,
-            env=environment,
-            stdout=self.log,
-            stderr=subprocess.STDOUT,
+        log = Path(folder, "log")
+        self.log = self.test.enterContext(log.open("w+", encoding="utf-8"))
+        program = (
+            ("-c", self.EVERY_ROUTE)
+            if every_route
+            else ("-m", "mintweir.foundry_proxy_server")
         )
-        self.addCleanup(server.wait)
-        self.addCleanup(server.kill)
+        with proxy._own_port(port) as listener:
+            server = subprocess.Popen(
+                [
+                    *(sys.executable, *program, "--config", str(config)),
+                    *("--host", "127.0.0.1", "--port", str(port)),
+                ],
+                cwd=folder,
+                env=environment | proxy._listener_variable(listener),
+                stdout=self.log,
+                stderr=subprocess.STDOUT,
+                pass_fds=proxy._descriptors(listener),
+            )
+        self.test.addCleanup(server.wait)
+        self.test.addCleanup(server.kill)
 
+        address = f"127.0.0.1:{port}"
+        headers = {"Authorization": f"Bearer {PROXY_KEY}"}
         deadline = time.monotonic() + 120
         async with httpx.AsyncClient(trust_env=False) as client:
             while time.monotonic() < deadline and server.poll() is None:
                 with contextlib.suppress(httpx.TransportError):
-                    reply = await client.get(f"http://127.0.0.1:{port}/health/liveness")
+                    reply = await client.get(
+                        f"http://{address}/v1/models", headers=headers
+                    )
                     if reply.status_code == 200:
-                        return f"127.0.0.1:{port}"
+                        return address
                 await asyncio.sleep(0.25)
-        self.fail(f"The proxy did not start:\n{self.output()}")
+        self.test.fail(f"The proxy did not start:\n{self.output()}")
 
     def output(self) -> str:
         self.log.seek(0)
         return self.log.read()[-3000:]
 
-    async def test_no_websocket_route_is_served_and_the_key_stays_with_azure(self):
-        address = await self.start()
-        headers = {"Authorization": f"Bearer {PROXY_KEY}"}
 
-        for path in ("/v1/responses", "/v1/realtime?model=live-test", "/openai/v1/x"):
-            with self.subTest(path), self.assertRaises(InvalidStatus) as caught:
-                await websockets.connect(
-                    f"ws://{address}{path}", additional_headers=headers, proxy=None
-                )
-            self.assertEqual(caught.exception.response.status_code, 403)
-        self.assertEqual(self.azure.requests, [])
+HEADERS = {"Authorization": f"Bearer {PROXY_KEY}"}
 
-        # Creating this session over HTTP makes LiteLLM open a WebSocket itself.
+
+class ServerTests(OriginCase):
+    async def create_session(self, address: str) -> httpx.Response:
+        """Ask for a session over HTTP, for which LiteLLM opens a WebSocket."""
         async with httpx.AsyncClient(trust_env=False, timeout=60) as client:
-            created = await client.post(
+            return await client.post(
                 f"http://{address}/v1/live/sessions",
-                headers=headers,
+                headers=HEADERS,
                 json={
                     "session": {"model": "live-test"},
                     "transport": {"type": "webrtc", "sdp": "v=0"},
                 },
             )
 
+    async def test_no_websocket_route_is_served(self):
+        address = await ProxyServer(self, self.azure.port).start()
+
+        for path in ("/v1/responses", "/v1/realtime?model=live-test", "/openai/v1/x"):
+            with self.subTest(path), self.assertRaises(InvalidStatus) as caught:
+                await websockets.connect(
+                    f"ws://{address}{path}",
+                    additional_headers=HEADERS,
+                    proxy=None,
+                )
+            self.assertEqual(caught.exception.response.status_code, 403)
+
+        # Nor is the HTTP route that would make LiteLLM open one to Azure.
+        self.assertEqual((await self.create_session(address)).status_code, 404)
+        self.assertEqual(self.azure.requests, [])
+
+    async def test_the_key_stays_with_azure_even_if_every_route_were_served(self):
+        server = ProxyServer(self, self.azure.port)
+        created = await self.create_session(await server.start(every_route=True))
+
         self.assertEqual(
             self.azure.requests,
             [("POST", True), ("GET", True)],
-            f"{created.status_code} {created.text}\n{self.output()}",
+            f"{created.status_code} {created.text}\n{server.output()}",
         )
         self.assertEqual(self.other.requests, [])
 

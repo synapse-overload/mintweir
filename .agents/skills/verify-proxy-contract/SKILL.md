@@ -20,6 +20,7 @@ evidence at the boundary where that assumption could break:
 | A cancellation, retry, refusal, late header or callback changes local state correctly | The matching case in `tests.test_foundry_backoff`, `tests.test_foundry_admission` or `tests.test_foundry_budget`, with the fake clock |
 | A scheduling change keeps its invariants and its throughput | `uv run --locked pytest tests/test_admission_stress.py tests/test_admission_simulation.py` |
 | Large bodies are counted off the event loop, within the queue's limits | `uv run --locked pytest tests/test_foundry_counting.py` |
+| A holder of the proxy key reaches only the client routes, and no request body there sends the Azure key elsewhere | `uv run --locked pytest tests/test_foundry_client_routes.py` |
 | A redirect to another origin never carries `api-key`, `Authorization`, `x-api-key` or `Ocp-Apim-Subscription-Key`, and a same-origin one still does | `uv run --locked pytest tests/test_foundry_redirects.py` |
 
 For a pin change, follow the [integration contract](../../../docs/litellm-contract.md#upgrade-gate).

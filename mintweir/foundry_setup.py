@@ -19,6 +19,7 @@ from . import (
     paths,
     proxy,
     settings,
+    system_service,
     system_state,
 )
 from .foundry_account import Target
@@ -136,17 +137,28 @@ def check_port(port: int) -> None:
     The proxy that an earlier setup configured may be the one using it.
     """
     try:
-        if settings.settings_path().exists() and settings.saved_port() == port:
-            return
-    except ValueError:
-        pass  # Setup is what repairs damaged settings.
-
-    try:
         proxy.launch_port(port)
     except ValueError:
+        if _own_proxy_may_use(port):
+            return
         raise FoundryError(
             f"Port {port} is not available on this machine; choose another one."
         ) from None
+
+
+def _own_proxy_may_use(port: int) -> bool:
+    """Whether an earlier setup chose this port, and its proxy may be running.
+
+    Only systemd can answer the second part. Without it, "mintweir start" finds
+    out, because it refuses to run on a port that it cannot open.
+    """
+    try:
+        if not settings.settings_path().exists() or settings.saved_port() != port:
+            return False
+    except ValueError:
+        return False  # Setup is what repairs damaged settings.
+
+    return system_service.holds_port() or not system_service.available()
 
 
 # --- Configuration ------------------------------------------------------------
@@ -242,7 +254,7 @@ def _report(port: int) -> None:
     program = "mintweir"
     if system_state.in_use():
         print("\nStarting the service; this can take a minute...", flush=True)
-        started = system_state.restart_service()
+        started = system_service.restart(port)
         print(
             f"Setup is complete. The proxy {'listens' if started else 'will listen'} "
             f"on {proxy.base_url(port)}."

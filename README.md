@@ -72,8 +72,8 @@ The packages are not signed. To check a download, get
 This adds the `mintweir` command and a system service, which starts with the machine once
 it is [set up](#set-up-a-machine).
 
-- **Upgrade:** install the files of a newer release the same way. Settings and keys stay, and a
-  running service restarts. If the release still needs the runtime you have, only the small
+- **Upgrade:** install the files of a newer release the same way. Settings, keys and the port stay,
+  and a running service restarts. If the release still needs the runtime you have, only the small
   `mintweir` file is needed.
 - **Remove:** remove both packages with `apt`, `dnf` or `zypper`. The keys and settings stay in
   `/var/lib/mintweir` until you delete that directory; `apt purge` deletes it for you.
@@ -143,7 +143,10 @@ mintweir check
 ```
 
 The service is an ordinary systemd service: `sudo systemctl restart mintweir` restarts
-it, and `sudo journalctl -u mintweir` shows its log.
+it, and `sudo journalctl -u mintweir` shows its log. systemd keeps the proxy's port open even while
+the service is stopped, so that no other user of the machine can listen there and receive your key
+and prompts. A request then starts the service again. To stop both, run
+`sudo systemctl stop mintweir.socket mintweir`.
 
 ### Without questions
 
@@ -152,7 +155,7 @@ For scripts, containers and images, after `login` or with a
 once:
 
 ```sh
-sudo mintweir setup --non-interactive --subscription SUB --resource-group RG --name ACCOUNT --port 55555 --firewall update
+sudo mintweir setup --non-interactive --subscription SUB --resource-group RG --name ACCOUNT --port 32767 --firewall update
 ```
 
 `--firewall update` adds this machine's public address and leaves other rules alone; with
@@ -162,7 +165,7 @@ sudo mintweir setup --non-interactive --subscription SUB --resource-group RG --n
 directory of a machine that has synced the account, `/var/lib/mintweir/.local/foundry-deployments`:
 
 ```sh
-sudo mintweir setup --endpoint https://ACCOUNT.openai.azure.com --key-file FILE --snapshot SNAPSHOT.json --port 55555
+sudo mintweir setup --endpoint https://ACCOUNT.openai.azure.com --key-file FILE --snapshot SNAPSHOT.json --port 32767
 ```
 
 `--key-file -` reads the Azure key from standard input. There is no flag for the key itself,
@@ -190,14 +193,19 @@ need the proxy. To start one session on a specific deployment, use
 `configure` adds the available proxy models to your normal `~/.copilot/providers.json`,
 without any keys. It does not sign in, deploy, change defaults or rewrite an active session.
 It preserves existing entries, does nothing on a repeat run, and refuses conflicting
-entries. It never prunes or replaces one either: if a sync retires a model or changes its
-underlying model ID, remove just that `litellm` model entry and rerun `configure`. Don't
-edit the provider list concurrently.
+entries. In an entry of its own it updates only the port. It never prunes or replaces one
+either: if a sync retires a model or changes its underlying model ID, remove just that
+`litellm` model entry and rerun `configure`. Don't edit the provider list concurrently.
 
 When a deployment changes in Azure, [sync the deployments](#sync-deployments-from-azure).
 
-**Another port:** the commands use the port saved by `setup`, or else `55555`. To talk to another
-proxy, add `--port` to `configure`, `check` and `status`.
+**Another port:** the commands use the port saved by `setup`, or else `32767`. To talk to another
+proxy, add `--port` to `configure`, `check` and `status`. After changing the port with `setup`, run
+`configure` again for each client.
+
+**Upgrading without a saved port:** the default was 4000 before version 0.4.0, and 55555 in it. If
+you never ran `setup`, the commands warn you that the port has changed; run `configure` again for
+each client, which also saves the port.
 
 **Reusing an existing local key:** `--existing-proxy-key FILE` makes `start` serve with the
 key that an already-open session's provider reads, without creating or replacing it.
@@ -294,6 +302,9 @@ rejected it.
   Copilot's provider configuration contains a command that reads only this key, not the
   Azure key.
 - Only members of `mintweir-users` can read it.
+- It gives access to the models, not to the proxy's administration: the proxy answers only
+  `POST /v1/responses`, `POST /v1/chat/completions`, `GET /v1/models` and its own status, and refuses
+  every other route of LiteLLM with 404. Some of those would reveal the Azure key.
 
 **Behavior**
 
