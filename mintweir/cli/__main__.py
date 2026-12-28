@@ -2,7 +2,7 @@
 
 import sys
 
-from . import main
+from mintweir.cli import main
 
 if __name__ == "__main__":
     sys.exit(main())

@@ -272,7 +272,7 @@ flowchart TB
 ## Where this project hooks in
 
 For developers. Everything is installed by
-[`foundry_proxy_server.py`](../mintweir/foundry_proxy_server.py) before the server starts.
+[`proxy/server/main.py`](../mintweir/proxy/server/main.py) before the server starts.
 
 | LiteLLM part | Method | Why |
 | --- | --- | --- |

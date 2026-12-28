@@ -1,23 +1,12 @@
 """The commands that set up this machine and manage the Azure account."""
 
+import sys
 from typing import ClassVar, override
 
 import click
+import yaml
 
-from mintweir import (
-    foundry_deploy,
-    foundry_firewall,
-    foundry_keys,
-    foundry_login,
-    foundry_quotas,
-    foundry_setup,
-    foundry_sync,
-    system_state,
-)
-from mintweir.foundry_account import AccountSelection
-from mintweir.foundry_azure import FoundryError
-
-from .options import (
+from mintweir.cli.options import (
     FILE,
     Command,
     CommandGroup,
@@ -27,6 +16,17 @@ from .options import (
     state_flag,
     takes,
 )
+from mintweir.foundry import deploy as foundry_deploy
+from mintweir.foundry import firewall as foundry_firewall
+from mintweir.foundry import keys, sync
+from mintweir.foundry import login as foundry_login
+from mintweir.foundry import quotas as foundry_quotas
+from mintweir.foundry.account import AccountSelection
+from mintweir.foundry.azure import FoundryError
+from mintweir.proxy.config import effective_config
+from mintweir.setup import command
+from mintweir.setup.plan import SetupOptions
+from mintweir.shared import paths, system_state
 
 
 class FoundryCommand(Command):
@@ -83,14 +83,14 @@ def main(argv: list[str] | None = None) -> int:
     type=FILE,
     help="Deployment snapshot synced on another machine (without a sign-in).",
 )
-@takes(foundry_setup.SetupOptions)
-def setup(options: foundry_setup.SetupOptions) -> None:
+@takes(SetupOptions)
+def setup(options: SetupOptions) -> None:
     """Configure the proxy on this machine, step by step or by flags.
 
     To set up without an Azure sign-in, give --endpoint, --key-file, --snapshot
     and --port instead of the account flags.
     """
-    foundry_setup.setup(options)
+    command.setup(options)
 
 
 @commands.command("login")
@@ -160,37 +160,37 @@ def deploy(options: foundry_deploy.DeployOptions) -> None:
 @takes(AccountSelection)
 def target(account: AccountSelection) -> None:
     """Show or select the Foundry account to use."""
-    foundry_keys.target_command(account)
+    keys.target_command(account)
 
 
 @commands.command("credentials")
 @account_flags
 @click.option(
     "--slot",
-    type=click.Choice(foundry_keys.SLOTS),
+    type=click.Choice(keys.SLOTS),
     help="Key to save (default: keep matching local slot, otherwise key1).",
 )
-@takes(foundry_keys.CredentialsOptions)
-def credentials(options: foundry_keys.CredentialsOptions) -> None:
+@takes(keys.CredentialsOptions)
+def credentials(options: keys.CredentialsOptions) -> None:
     """Refresh local credentials without rotation."""
-    foundry_keys.credentials(options)
+    keys.credentials(options)
 
 
 @commands.command("rotate-key")
 @account_flags
 @click.option(
     "--slot",
-    type=click.Choice(foundry_keys.SLOTS),
+    type=click.Choice(keys.SLOTS),
     required=True,
     help="Shared Azure key slot to invalidate for all consumers.",
 )
 @click.option(
     "--yes", is_flag=True, help="Acknowledge impact on all consumers of the slot."
 )
-@takes(foundry_keys.RotateKeyOptions)
-def rotate_key(options: foundry_keys.RotateKeyOptions) -> None:
+@takes(keys.RotateKeyOptions)
+def rotate_key(options: keys.RotateKeyOptions) -> None:
     """Regenerate one shared upstream Azure key."""
-    foundry_keys.rotate_key(options)
+    keys.rotate_key(options)
 
 
 @commands.command("quotas")
@@ -237,7 +237,7 @@ def firewall(options: foundry_firewall.FirewallOptions) -> None:
 @takes(AccountSelection)
 def sync_deployments(account: AccountSelection) -> None:
     """Read Azure deployment metadata for the local proxy."""
-    foundry_sync.sync_deployments(account)
+    sync.sync_deployments(account)
 
 
 @commands.command("render-config")
@@ -245,4 +245,17 @@ def sync_deployments(account: AccountSelection) -> None:
 @takes(AccountSelection)
 def render_config(account: AccountSelection) -> None:
     """Sync an Azure account and print key-free LiteLLM YAML."""
-    foundry_sync.render_config(account)
+
+    def report(message: str) -> None:
+        # Keep stdout clean for the YAML.
+        print(message, file=sys.stderr)
+
+    endpoint = sync.sync_deployments(account, report=report)
+    try:
+        config, notes = effective_config(paths.POLICY, paths.state_root(), endpoint)
+    except ValueError as error:
+        raise FoundryError(str(error)) from None
+
+    for note in notes:
+        report(f"Warning: {note}")
+    print(yaml.safe_dump(config, sort_keys=False), end="")

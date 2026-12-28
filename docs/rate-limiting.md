@@ -7,7 +7,7 @@ design and its reasons are in [admission-control.md](admission-control.md).
 
 ## How rate limiting works
 
-An [admission controller](../mintweir/foundry_admission.py) decides when
+An [admission controller](../mintweir/proxy/server/admission.py) decides when
 each Responses or Chat Completions request may go to Azure. Each deployment has its
 own budget, queue and counters, so one full queue never holds up another.
 

@@ -115,17 +115,18 @@ async def probe(root, measure):
     from litellm.proxy import proxy_server as server
     from litellm.responses import streaming_iterator
 
-    from mintweir import foundry_backoff as backoff
-    from mintweir import (
-        foundry_client_routes,
-        foundry_proxy_server,
-        foundry_redirects,
-        foundry_websockets,
-        paths,
-        proxy,
+    from mintweir.proxy import config as proxy_config
+    from mintweir.proxy.config import effective_config
+    from mintweir.proxy.server import (
+        backoff,
+        client_routes,
+        redirects,
+        websockets,
     )
-    from mintweir.foundry_deployments import effective_config, save_snapshot
-    from tests.test_foundry_routes import LoopbackAzure, rate_limits
+    from mintweir.proxy.server import main as foundry_proxy_server
+    from mintweir.shared import paths
+    from mintweir.shared.snapshot import save_snapshot
+    from tests.proxy.server.test_routes import LoopbackAzure, rate_limits
 
     upstream = LoopbackAzure()
     try:
@@ -160,14 +161,14 @@ async def probe(root, measure):
         )
         config, _ = effective_config(paths.POLICY, root, endpoint)
         os.environ.update(
-            CONFIG_FILE_PATH=str(proxy.write_config(root, config)),
+            CONFIG_FILE_PATH=str(proxy_config.write_config(root, config)),
             FOUNDRY_BASE_URL=upstream.url,
             AZURE_API_KEY="test-only",
         )
         foundry_proxy_server.configure_logging()
-        foundry_redirects.install()
-        foundry_client_routes.install(server.app)
-        foundry_websockets.install(server.app)
+        redirects.install()
+        client_routes.install(server.app)
+        websockets.install(server.app)
         backoff.handler.token_counter()
         foundry_proxy_server.install_status_route()
         common_request_processing.route_request = backoff.with_backoff(

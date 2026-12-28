@@ -7,7 +7,7 @@ from pathlib import Path
 import unittest
 
 from tests.fakes import until
-from tests.test_foundry_routes import ROUTES, STALL_TIMEOUT, ProxyRouteCase
+from tests.proxy.server.test_routes import ROUTES, STALL_TIMEOUT, ProxyRouteCase
 
 
 class Probe(ProxyRouteCase):

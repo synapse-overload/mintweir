@@ -15,8 +15,8 @@ from typing import Any, ClassVar, override
 
 import click
 
-from mintweir import paths
-from mintweir.foundry_account import name_value
+from mintweir.foundry.account import name_value
+from mintweir.shared import paths
 
 type Decorator = Callable[[Callable[..., Any]], Callable[..., Any]]
 
