@@ -14,11 +14,8 @@ from mintweir.proxy.check import get_json
 from mintweir.proxy.config import prepare_proxy, write_config
 from mintweir.proxy.process import (
     clean_exit_on_sigterm,
-    descriptors,
-    listener_variable,
-    own_port,
-    server_arguments,
     set_proxy_runtime,
+    start_server,
     stop_proxy,
 )
 from mintweir.proxy.server.main import STATUS_PATH
@@ -45,19 +42,8 @@ def start(options: StartOptions) -> int:
         clean_exit_on_sigterm(),
         paths.runtime_directory("mintweir-") as directory,
     ):
-        command = [
-            sys.executable,
-            "-m",
-            "mintweir.proxy.server.main",
-            *server_arguments(write_config(directory, config), port),
-        ]
-        with own_port(port) as listener:
-            process = subprocess.Popen(
-                command,
-                env=environment | listener_variable(listener),
-                cwd=paths.IMPORT_ROOT,
-                pass_fds=descriptors(listener),
-            )
+        config_path = write_config(directory, config)
+        process = start_server(config_path, port, environment)
         try:
             _report_readiness(process, port, token)
             return process.wait()

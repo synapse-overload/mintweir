@@ -36,9 +36,7 @@ def apply(plan: Plan) -> None:
         try:
             address = foundry_firewall.update(
                 paths.state_root(),
-                target.subscription,
-                target.resource_group,
-                target.name,
+                target,
                 old_ip=plan.old_ip,
                 keep_existing=plan.old_ip is None,
             )

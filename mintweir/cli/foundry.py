@@ -8,6 +8,7 @@ import yaml
 
 from mintweir.cli.options import (
     FILE,
+    PORT,
     Command,
     CommandGroup,
     account_flags,
@@ -59,7 +60,7 @@ def main(argv: list[str] | None = None) -> int:
 )
 @click.option(
     "--port",
-    type=click.IntRange(1, 65535),
+    type=PORT,
     help="Loopback port for the proxy to listen on.",
 )
 @click.option(

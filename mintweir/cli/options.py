@@ -21,6 +21,7 @@ from mintweir.shared import paths
 type Decorator = Callable[[Callable[..., Any]], Callable[..., Any]]
 
 FILE = click.Path(path_type=Path)
+PORT = click.IntRange(1, 65535)
 
 
 # --- Commands -----------------------------------------------------------------
