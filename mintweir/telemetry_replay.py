@@ -1,7 +1,7 @@
 """Compare reservation policies on a fixed arrival trace, without provider calls."""
 
-import argparse
 from collections import defaultdict
+from dataclasses import dataclass
 import heapq
 import math
 from pathlib import Path
@@ -106,16 +106,25 @@ def simulate(
     return waits, now - requests[0].arrival, over
 
 
-def replay(args: argparse.Namespace) -> int:
-    if not 0 <= args.margin <= 1 or not 0 <= args.output_scale <= 10:
+@dataclass(frozen=True)
+class ReplayOptions:
+    directory: Path | None
+    run: str | None
+    deployment: str | None
+    margin: float
+    output_scale: float
+
+
+def replay(options: ReplayOptions) -> None:
+    if not 0 <= options.margin <= 1 or not 0 <= options.output_scale <= 10:
         raise ValueError("Use margin 0-1 and output scale 0-10")
-    events, skipped = _load(args.directory or paths.telemetry(), -math.inf)
+    events, skipped = _load(options.directory or paths.telemetry(), -math.inf)
     groups: dict[tuple[str, str, int, int | None], list[Event]] = defaultdict(list)
     for e in events:
         if (
             e.kind != "request_completed"
-            or (args.run and e.run != args.run)
-            or (args.deployment and e.deployment != args.deployment)
+            or (options.run and e.run != options.run)
+            or (options.deployment and e.deployment != options.deployment)
         ):
             continue
         tpm = _number(e.data, "configured_tpm")
@@ -133,9 +142,9 @@ def replay(args: argparse.Namespace) -> int:
             continue
         found = True
         print(f"{run} / {deployment}: {len(requests)}/{len(group)} requests")
-        for name, margin in [("recorded", None), ("alternative", args.margin)]:
+        for name, margin in [("recorded", None), ("alternative", options.margin)]:
             waits, elapsed, over = simulate(
-                requests, tpm, rpm, margin, args.output_scale
+                requests, tpm, rpm, margin, options.output_scale
             )
             print(
                 f"{name}: wait seconds p50/p95/p99 {_percentiles(waits)}, "
@@ -145,24 +154,3 @@ def replay(args: argparse.Namespace) -> int:
         raise ValueError(
             "No successful single-attempt Azure records with configured limits"
         )
-    return 0
-
-
-def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    parser = commands.add_parser("replay", help="compare token reservations offline")
-    parser.set_defaults(func=replay)
-    parser.add_argument("--directory", type=Path)
-    parser.add_argument("--run")
-    parser.add_argument("--deployment")
-    parser.add_argument(
-        "--margin",
-        type=float,
-        default=0.1,
-        help="alternative input margin (default 0.1)",
-    )
-    parser.add_argument(
-        "--output-scale",
-        type=float,
-        default=0.5,
-        help="multiply recorded output reserve (default 0.5)",
-    )

@@ -13,14 +13,13 @@ commands that manage the Azure account behind it. See [README.md](README.md).
 
 | Path | Contents |
 | --- | --- |
-| `mintweir/proxy.py` | `proxy` command: configure clients, run and check the proxy, launch Copilot |
+| `mintweir/proxy.py` | configure clients, run and check the proxy, launch Copilot |
 | `mintweir/proxy_codex.py` | opt-in Codex profile and deployment catalog |
-| `mintweir/foundry.py` | `foundry` command line: argument parsing and dispatch |
+| `mintweir/cli/` | the command lines, and the only code that imports Click: `foundry.py` and `proxy.py` declare the commands, `options.py` the shared flags and how a command fails, `__init__.py` combines both into `mintweir`, the one command that the packages install |
 | `mintweir/foundry_account.py` | selected account and Azure identity, shared by the commands |
 | `mintweir/foundry_{deploy,keys,quotas,sync}.py` | one command group each |
 | `mintweir/foundry_firewall.py` | IP rule replacement and the deployment journal |
-| `mintweir/foundry_setup.py`, `mintweir/foundry_setup_screens.py` | the `setup` command: flags and what it configures; its terminal questions |
-| `mintweir/cli.py` | `mintweir`, the one command that the packages install: every subcommand of `foundry` and `proxy` |
+| `mintweir/foundry_setup.py`, `mintweir/foundry_setup_screens.py` | the `setup` command: what it configures; its terminal questions |
 | `mintweir/settings.py` | the port and endpoint that setup saves, readable by users of a system-wide proxy |
 | `mintweir/system_state.py` | who may read each file of a system-wide installation |
 | `mintweir/system_service.py` | the systemd units of that installation: the port that systemd holds, restarts and upgrades |
@@ -91,6 +90,9 @@ The earliest commits predate this rule.
 
 - Prefer readable over compact: blank lines between steps, named intermediate
   values, small functions, and docstrings that say why.
+- A command's logic takes one frozen option class, defined next to it, and never sees
+  Click. `mintweir/cli/` declares a flag for each field and builds the object. A check
+  of a value raises `ValueError`.
 - Tests never call Azure. Patch `mintweir.foundry_azure.request`, and patch
   `mintweir.paths.state_root` to redirect files to a temporary directory.
 - Never print or log keys or tokens. Pass `sensitive=True` for an Azure request whose

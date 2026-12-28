@@ -5,7 +5,6 @@ Nothing is changed here, except that a missing Azure sign-in is saved: the
 answers become a Plan that the caller applies.
 """
 
-import argparse
 from collections.abc import Sequence
 from typing import override
 
@@ -20,9 +19,9 @@ from . import (
     foundry_login,
     settings,
 )
-from .foundry_account import Target
+from .foundry_account import AccountSelection, Target
 from .foundry_azure import FoundryError
-from .foundry_setup import Plan, check_port, port_value
+from .foundry_setup import Plan, SetupOptions, check_port, port_value
 
 TITLE = "Foundry proxy setup"
 
@@ -37,15 +36,15 @@ class Cancelled(Exception):
     """The user left a screen without answering."""
 
 
-def ask(args: argparse.Namespace) -> Plan | None:
+def ask(options: SetupOptions) -> Plan | None:
     """Ask whatever the flags leave open. Returns None if the user cancels."""
     try:
-        subscriptions = _signed_in_subscriptions(args)
-        target = _account(args, subscriptions)
-        port = args.port or _port()
-        update_firewall = _firewall(args, target)
+        subscriptions = _signed_in_subscriptions()
+        target = _account(options.account, subscriptions)
+        port = options.port or _port()
+        update_firewall = _firewall(options, target)
 
-        plan = Plan(target, port, update_firewall, args.old_ip)
+        plan = Plan(target, port, update_firewall, options.old_ip)
         _confirm(plan)
     except Cancelled:
         return None
@@ -74,7 +73,7 @@ def _progress(message: str) -> None:
     print(f"{message}...", flush=True)
 
 
-def _signed_in_subscriptions(args: argparse.Namespace) -> list[tuple[str, str]]:
+def _signed_in_subscriptions() -> list[tuple[str, str]]:
     """Return the usable subscriptions, offering to sign in if necessary."""
     _progress("Checking the Azure sign-in")
     try:
@@ -86,7 +85,7 @@ def _signed_in_subscriptions(args: argparse.Namespace) -> list[tuple[str, str]]:
         "How do you want to sign in to Azure?", SIGN_IN_METHODS, "device-code"
     )
     foundry_login.login(
-        argparse.Namespace(method=method, tenant=foundry_login.DEFAULT_TENANT)
+        foundry_login.LoginOptions(method, foundry_login.DEFAULT_TENANT)
     )
     foundry_azure.forget_sign_in()
 
@@ -94,13 +93,13 @@ def _signed_in_subscriptions(args: argparse.Namespace) -> list[tuple[str, str]]:
     return foundry_account.list_subscriptions()
 
 
-def _account(args: argparse.Namespace, subscriptions: list[tuple[str, str]]) -> Target:
+def _account(chosen: AccountSelection, subscriptions: list[tuple[str, str]]) -> Target:
     """Return the account from the flags, or let the user pick one."""
-    if args.name is not None and args.resource_group is not None and args.subscription:
-        return foundry_account.resolve_target(args)
+    if None not in (chosen.name, chosen.resource_group) and chosen.subscription:
+        return foundry_account.resolve_target(chosen)
 
-    if args.subscription:
-        subscription = foundry_account.subscription_id(args.subscription)
+    if chosen.subscription:
+        subscription = foundry_account.subscription_id(chosen.subscription)
     elif not subscriptions:
         raise FoundryError(
             "This sign-in has no enabled subscription. Sign in with another account, "
@@ -118,8 +117,8 @@ def _account(args: argparse.Namespace, subscriptions: list[tuple[str, str]]) -> 
     accounts = {
         str(account): account
         for account in foundry_account.list_accounts(subscription)
-        if args.name in (None, account.name)
-        and (args.resource_group or account.resource_group).casefold()
+        if chosen.name in (None, account.name)
+        and (chosen.resource_group or account.resource_group).casefold()
         == account.resource_group.casefold()
     }
     if not accounts:
@@ -142,7 +141,7 @@ class _PortValidator(Validator):
     def validate(self, document: Document) -> None:
         try:
             check_port(port_value(document.text.strip()))
-        except (argparse.ArgumentTypeError, FoundryError) as error:
+        except (ValueError, FoundryError) as error:
             raise ValidationError(message=str(error)) from None
 
 
@@ -164,11 +163,11 @@ def _port() -> int:
     return port_value(answer.strip())
 
 
-def _firewall(args: argparse.Namespace, target: Target) -> bool:
+def _firewall(options: SetupOptions, target: Target) -> bool:
     """Decide whether to admit this machine, asking only if it is not yet."""
-    if args.firewall == "keep":
+    if options.firewall == "keep":
         return False
-    if args.firewall == "update" or args.old_ip is not None:
+    if options.firewall == "update" or options.old_ip is not None:
         return True
 
     _progress("Checking the account's firewall")

@@ -1,7 +1,7 @@
 """Offline summaries of proxy telemetry. Never copy raw records into reports."""
 
-import argparse
 from collections import Counter, defaultdict, deque
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from html import escape
 import itertools
@@ -485,17 +485,39 @@ def _stamp(at: float) -> str:
     return datetime.fromtimestamp(at, UTC).strftime("%Y-%m-%d %H:%M:%S")
 
 
-def render(args: argparse.Namespace, *, html: bool = False) -> str:
-    since = time.time() - args.last if args.last else -math.inf
-    events, skipped = _load(args.directory or paths.telemetry(), since - 60)
+@dataclass(frozen=True)
+class ViewOptions:
+    """Which records to summarize, and how to split them."""
+
+    directory: Path | None
+    last: int | None
+    by_deployment: bool
+    compare_runs: bool
+
+
+@dataclass(frozen=True)
+class WatchOptions:
+    view: ViewOptions
+    interval: int
+
+
+@dataclass(frozen=True)
+class ReportOptions:
+    view: ViewOptions
+    output: Path | None
+
+
+def render(view: ViewOptions, *, html: bool = False) -> str:
+    since = time.time() - view.last if view.last else -math.inf
+    events, skipped = _load(view.directory or paths.telemetry(), since - 60)
     groups: dict[tuple[str, str], list[Event]] = defaultdict(list)
     budgets: dict[tuple[str, str], list[Event]] = defaultdict(list)
     for e in events:
         budgets[e.run, e.deployment].append(e)
         if e.at >= since:
             groups[
-                e.run if args.compare_runs else "all runs",
-                e.deployment if args.by_deployment else "all deployments",
+                e.run if view.compare_runs else "all runs",
+                e.deployment if view.by_deployment else "all deployments",
             ].append(e)
     notice = f"Skipped records/files: {skipped}. - = unavailable. Known usage only; "
     notice += (
@@ -541,63 +563,20 @@ def render(args: argparse.Namespace, *, html: bool = False) -> str:
     return "\n".join(parts)
 
 
-def _stats(args: argparse.Namespace) -> int:
-    print(render(args), flush=True)
-    return 0
+def stats(view: ViewOptions) -> None:
+    print(render(view), flush=True)
 
 
-def _watch(args: argparse.Namespace) -> int:
+def watch(options: WatchOptions) -> None:
     while True:
-        _stats(args)
-        time.sleep(args.interval)
+        stats(options.view)
+        time.sleep(options.interval)
 
 
-def _report(args: argparse.Namespace) -> int:
-    path: Path = args.output or paths.telemetry() / "report.html"
+def report(options: ReportOptions) -> None:
+    path = options.output or paths.telemetry() / "report.html"
     if path.suffix.lower() != ".html" or path.is_symlink():
         raise ValueError("Choose a regular .html output path")
-    page = render(args, html=True)
+    page = render(options.view, html=True)
     atomic_write(path, page)
     print(f"Wrote {path}")
-    return 0
-
-
-def _duration(text: str) -> int:
-    match = re.fullmatch(r"([1-9][0-9]{0,8})([smhd]?)", text)
-    if not match:
-        raise argparse.ArgumentTypeError("expected a duration like 30s, 15m, 2h or 1d")
-    return int(match[1]) * {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}[match[2]]
-
-
-def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    for name, func, help_text in (
-        ("stats", _stats, "summarize local proxy telemetry"),
-        ("watch", _watch, "refresh local telemetry until interrupted"),
-        ("report", _report, "write a standalone interactive telemetry report"),
-    ):
-        parser = subparsers.add_parser(name, help=help_text)
-        parser.set_defaults(func=func)
-        parser.add_argument("--directory", type=Path)
-        parser.add_argument(
-            "--last",
-            type=_duration,
-            default=900 if name == "watch" else None,
-            help="look back from now (30s, 15m, 2h, 1d; watch defaults to 15m)",
-        )
-        parser.add_argument(
-            "--by-deployment",
-            action="store_true",
-            help="split request summaries by deployment",
-        )
-        parser.add_argument(
-            "--compare-runs", action="store_true", help="split request summaries by run"
-        )
-        if name == "watch":
-            parser.add_argument(
-                "--interval",
-                type=_duration,
-                default=5,
-                help="refresh period (default 5s)",
-            )
-        if name == "report":
-            parser.add_argument("--output", "-o", type=Path)

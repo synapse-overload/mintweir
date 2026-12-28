@@ -1,6 +1,6 @@
 """The quotas command: list unallocated regional quota."""
 
-import argparse
+from dataclasses import dataclass
 import json
 import sys
 from typing import Any
@@ -17,22 +17,27 @@ QUOTA_UNITS = (
 )
 
 
-def quotas(args: argparse.Namespace) -> None:
-    """Print the unallocated quota in the requested regions."""
-    if args.subscription is None:
-        target = foundry_account.selected_target(
-            foundry_account.read_json_credentials()
-        )
-        if target is None:
-            raise FoundryError(
-                "Specify --subscription or select a Foundry account with "
-                "'mintweir target'."
-            )
-        args.subscription = target.subscription
+@dataclass(frozen=True)
+class QuotaOptions:
+    """Which meters to list; an empty tuple selects all of them."""
 
-    args.subscription = foundry_account.subscription_id(args.subscription)
-    regions = args.region or discover_regions(args.subscription)
-    rows = _collect_quota_rows(args, regions)
+    subscription: str | None
+    region: tuple[str, ...]
+    model: tuple[str, ...]
+    deployment_type: tuple[str, ...]
+    include_zero: bool
+    json: bool
+
+
+def quotas(options: QuotaOptions) -> None:
+    """Print the unallocated quota in the requested regions."""
+    subscription = options.subscription
+    if subscription is None:
+        subscription = _selected_subscription()
+    subscription = foundry_account.subscription_id(subscription)
+
+    regions = list(options.region) or discover_regions(subscription)
+    rows = _collect_quota_rows(options, subscription, regions)
 
     rows.sort(
         key=lambda row: (
@@ -44,12 +49,21 @@ def quotas(args: argparse.Namespace) -> None:
         )
     )
 
-    if args.json:
+    if options.json:
         print(json.dumps(rows, indent=2))
     elif not rows:
         print("No matching quota meters. Remove a filter or use --include-zero.")
     else:
         _print_quota_table(rows)
+
+
+def _selected_subscription() -> str:
+    target = foundry_account.selected_target(foundry_account.read_json_credentials())
+    if target is None:
+        raise FoundryError(
+            "Specify --subscription or select a Foundry account with 'mintweir target'."
+        )
+    return target.subscription
 
 
 def discover_regions(subscription: str) -> list[str]:
@@ -94,7 +108,7 @@ def discover_regions(subscription: str) -> list[str]:
 
 
 def _collect_quota_rows(
-    args: argparse.Namespace, regions: list[str]
+    options: QuotaOptions, subscription: str, regions: list[str]
 ) -> list[dict[str, Any]]:
     """Read each region, skipping the ones that fail, and apply the filters."""
     rows: list[dict[str, Any]] = []
@@ -102,7 +116,7 @@ def _collect_quota_rows(
 
     for region in sorted(set(regions), key=str.casefold):
         try:
-            usage = foundry_capacity.regional_usage(args.subscription, region)
+            usage = foundry_capacity.regional_usage(subscription, region)
         except FoundryError as error:
             print(
                 f"Warning: could not read quota in {region}; skipping. {error}",
@@ -111,7 +125,7 @@ def _collect_quota_rows(
             continue
 
         successes += 1
-        rows.extend(_matching_quota_rows(args, region, usage))
+        rows.extend(_matching_quota_rows(options, region, usage))
 
     if not successes:
         raise FoundryError("Could not read quota in any requested region.")
@@ -119,18 +133,18 @@ def _collect_quota_rows(
 
 
 def _matching_quota_rows(
-    args: argparse.Namespace, region: str, usage: list[dict[str, Any]]
+    options: QuotaOptions, region: str, usage: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
     """Keep the OpenAI meters that pass the command-line filters."""
-    models = {value.casefold() for value in args.model or []}
-    kinds = {value.casefold() for value in args.deployment_type or []}
+    models = {value.casefold() for value in options.model}
+    kinds = {value.casefold() for value in options.deployment_type}
 
     rows = []
     for quota in usage:
         meter = (quota.get("name") or {}).get("value", "")
         if not meter.casefold().startswith("openai."):
             continue
-        if not args.include_zero and quota.get("limit", 0) == 0:
+        if not options.include_zero and quota.get("limit", 0) == 0:
             continue
 
         row = quota_row(region, quota)

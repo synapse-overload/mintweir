@@ -5,8 +5,7 @@ carries it out, so that an automated installation does exactly what the
 interactive one does.
 """
 
-import argparse
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 import sys
 
@@ -22,15 +21,38 @@ from . import (
     system_service,
     system_state,
 )
-from .foundry_account import Target
+from .foundry_account import AccountSelection, Target
 from .foundry_azure import FoundryError
 from .private_files import atomic_write
 from .upstream_credentials import responses_endpoint, valid_key
 
 MAX_KEY_LENGTH = 1024
 
-ACCOUNT_FLAGS = ("subscription", "resource_group", "name", "firewall")
-OFFLINE_FLAGS = ("endpoint", "key_file", "snapshot")
+
+@dataclass(frozen=True)
+class SetupOptions:
+    """What the flags answer; None leaves a choice open."""
+
+    account: AccountSelection
+    non_interactive: bool
+    port: int | None
+    firewall: str | None
+    old_ip: str | None
+    endpoint: str | None
+    key_file: str | None
+    snapshot: Path | None
+
+    def for_account(self) -> dict[str, object]:
+        """Return the flags that a setup with an Azure sign-in needs."""
+        return {**asdict(self.account), "firewall": self.firewall}
+
+    def offline(self) -> dict[str, object]:
+        """Return the flags that a setup without an Azure sign-in needs."""
+        return {
+            "endpoint": self.endpoint,
+            "key_file": self.key_file,
+            "snapshot": self.snapshot,
+        }
 
 
 @dataclass(frozen=True)
@@ -53,12 +75,12 @@ class OfflinePlan:
     port: int
 
 
-def setup(args: argparse.Namespace) -> None:
+def setup(options: SetupOptions) -> None:
     """Collect the choices, then configure this machine."""
     system_state.require_root()
 
-    if args.non_interactive or _is_offline(args):
-        plan = plan_from_flags(args)
+    if options.non_interactive or _given(options.offline()):
+        plan = plan_from_flags(options)
     else:
         if not (sys.stdin.isatty() and sys.stdout.isatty()):
             raise FoundryError(
@@ -68,7 +90,7 @@ def setup(args: argparse.Namespace) -> None:
         # Imported here: an automated installation needs no terminal library.
         from . import foundry_setup_screens
 
-        chosen = foundry_setup_screens.ask(args)
+        chosen = foundry_setup_screens.ask(options)
         if chosen is None:
             print("Setup cancelled; nothing was changed.")
             return
@@ -84,35 +106,42 @@ def setup(args: argparse.Namespace) -> None:
 # --- Choices from flags -------------------------------------------------------
 
 
-def _is_offline(args: argparse.Namespace) -> bool:
-    return any(getattr(args, name) is not None for name in OFFLINE_FLAGS)
+def _given(flags: dict[str, object]) -> list[str]:
+    """Return the names of the flags that were used."""
+    return [name for name, value in flags.items() if value is not None]
 
 
-def plan_from_flags(args: argparse.Namespace) -> Plan | OfflinePlan:
+def plan_from_flags(options: SetupOptions) -> Plan | OfflinePlan:
     """Build the plan from flags alone, naming every missing one at once."""
-    offline = _is_offline(args)
-    required = (*(OFFLINE_FLAGS if offline else ACCOUNT_FLAGS), "port")
+    offline = bool(_given(options.offline()))
+    required = options.offline() if offline else options.for_account()
+    required["port"] = options.port
 
-    if missing := [name for name in required if getattr(args, name) is None]:
+    if missing := [name for name, value in required.items() if value is None]:
         raise FoundryError(f"Missing required flags: {_flags(missing)}.")
 
-    unused = [
-        name for name in (*ACCOUNT_FLAGS, "old_ip") if getattr(args, name) is not None
-    ]
+    unused = _given({**options.for_account(), "old_ip": options.old_ip})
     if offline and unused:
         raise FoundryError(
             f"{_flags(unused)} cannot be combined with a setup without Azure sign-in."
         )
 
+    # Checked above, but only by name.
+    assert options.port is not None
     if offline:
-        return OfflinePlan(args.endpoint, args.key_file, args.snapshot, args.port)
+        assert options.endpoint is not None
+        assert options.key_file is not None
+        assert options.snapshot is not None
+        return OfflinePlan(
+            options.endpoint, options.key_file, options.snapshot, options.port
+        )
 
-    update_firewall = args.firewall == "update"
-    if args.old_ip is not None and not update_firewall:
+    update_firewall = options.firewall == "update"
+    if options.old_ip is not None and not update_firewall:
         raise FoundryError("--old-ip needs --firewall update.")
 
-    target = foundry_account.resolve_target(args)
-    return Plan(target, args.port, update_firewall, args.old_ip)
+    target = foundry_account.resolve_target(options.account)
+    return Plan(target, options.port, update_firewall, options.old_ip)
 
 
 def _flags(names: list[str]) -> str:
@@ -127,7 +156,7 @@ def port_value(value: str) -> int:
         port = 0
 
     if not 1 <= port <= 65535:
-        raise argparse.ArgumentTypeError("must be a number between 1 and 65535")
+        raise ValueError("must be a number between 1 and 65535")
     return port
 
 
@@ -173,12 +202,9 @@ def apply(plan: Plan) -> None:
     with foundry_keys.credential_update():
         foundry_keys.refresh_target(target)
 
-    flags = argparse.Namespace(
-        subscription=target.subscription,
-        resource_group=target.resource_group,
-        name=target.name,
+    foundry_sync.sync_deployments(
+        AccountSelection(target.subscription, target.resource_group, target.name)
     )
-    foundry_sync.sync_deployments(flags)
     _save_local(plan.port)
 
     if plan.update_firewall:
@@ -274,42 +300,4 @@ def _report(port: int) -> None:
         "key in .secrets/proxy.key there.\n"
         "Start it with 'mintweir start', then add the models to "
         "Copilot CLI with 'mintweir configure'."
-    )
-
-
-# --- Command line -------------------------------------------------------------
-
-
-def add_arguments(parser: argparse.ArgumentParser) -> None:
-    """Register the flags, apart from the account flags shared by commands."""
-    parser.add_argument(
-        "--non-interactive",
-        action="store_true",
-        help="ask nothing; requires the account flags, --port and --firewall",
-    )
-    parser.add_argument(
-        "--port", type=port_value, help="loopback port for the proxy to listen on"
-    )
-    parser.add_argument(
-        "--firewall",
-        choices=("update", "keep"),
-        help="add this machine's public IPv4 to the account's firewall, or leave it",
-    )
-    parser.add_argument(
-        "--old-ip", help="replace this earlier address of the machine's firewall rule"
-    )
-
-    offline = parser.add_argument_group(
-        "setup without an Azure sign-in",
-        "Give these three and --port instead of the account flags.",
-    )
-    offline.add_argument("--endpoint", help="HTTPS address of the Foundry resource")
-    offline.add_argument(
-        "--key-file", metavar="FILE", help='file with the Azure key; "-" reads stdin'
-    )
-    offline.add_argument(
-        "--snapshot",
-        type=Path,
-        metavar="FILE",
-        help="deployment snapshot synced on another machine",
     )

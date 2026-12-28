@@ -1,6 +1,5 @@
 """The Azure requests themselves, against a transport that never opens a socket."""
 
-import argparse
 import contextlib
 import io
 import json
@@ -21,7 +20,9 @@ from azure.identity import (
 )
 import requests
 
-from mintweir import foundry, foundry_azure, foundry_login, paths
+from mintweir import foundry_azure, foundry_login, paths
+from mintweir.cli import foundry as foundry_cli
+from mintweir.foundry_azure import FoundryError
 
 SUB = "12345678-1234-1234-1234-123456789abc"
 GROUP = f"/subscriptions/{SUB}/resourceGroups/rg"
@@ -120,7 +121,7 @@ class RequestTests(unittest.TestCase):
     def test_a_write_is_not_repeated_after_a_lost_connection(self):
         session = self.azure(requests.ConnectionError("SECRET"), answer())
 
-        with self.assertRaisesRegex(foundry.FoundryError, "Could not reach") as error:
+        with self.assertRaisesRegex(FoundryError, "Could not reach") as error:
             self.read(method="POST")
 
         self.assertEqual(len(session.sent), 1)
@@ -156,7 +157,7 @@ class RequestTests(unittest.TestCase):
 
     def test_unreadable_responses_are_errors(self):
         self.azure(answer(content=b"<html>"))
-        with self.assertRaisesRegex(foundry.FoundryError, "invalid JSON"):
+        with self.assertRaisesRegex(FoundryError, "invalid JSON"):
             self.read()
 
         foundry_azure._pipeline.cache_clear()
@@ -168,7 +169,7 @@ class RequestTests(unittest.TestCase):
         self.credential.get_token.side_effect = ClientAuthenticationError("SECRET")
         session = self.azure()
 
-        with self.assertRaisesRegex(foundry.FoundryError, "mintweir login") as error:
+        with self.assertRaisesRegex(FoundryError, "mintweir login") as error:
             self.read()
 
         self.assertEqual(session.sent, [])
@@ -214,7 +215,7 @@ class RequestTests(unittest.TestCase):
             with self.subTest(link=link):
                 foundry_azure._pipeline.cache_clear()
                 session = self.azure(answer(body={"value": [], "nextLink": link}))
-                with contextlib.suppress(foundry.FoundryError, IndexError):
+                with contextlib.suppress(FoundryError, IndexError):
                     foundry_azure.listing(GROUP, API, action="list")
                     self.fail("the link was accepted")
 
@@ -234,13 +235,13 @@ class RequestTests(unittest.TestCase):
         ):
             foundry_azure._pipeline.cache_clear()
             self.azure(*answers)
-            with self.assertRaisesRegex(foundry.FoundryError, "invalid list"):
+            with self.assertRaisesRegex(FoundryError, "invalid list"):
                 foundry_azure.listing(GROUP, API, action="list")
 
     def test_waiting_needs_a_reported_state(self):
         self.azure(answer(body={"properties": {}}))
 
-        with self.assertRaisesRegex(foundry.FoundryError, "did not report the state"):
+        with self.assertRaisesRegex(FoundryError, "did not report the state"):
             foundry_azure.wait_until_finished(GROUP, API, action="wait")
 
 
@@ -265,7 +266,7 @@ class LoginTests(unittest.TestCase):
     def cli(self, *args):
         output = io.StringIO()
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
-            status = foundry.main(list(args))
+            status = foundry_cli.main(list(args))
         return status, output.getvalue()
 
     def test_a_device_code_sign_in_is_saved_privately_and_removed(self):
@@ -303,10 +304,9 @@ class LoginTests(unittest.TestCase):
             (saved["method"], saved["tenant"]), ("browser", "contoso.example")
         )
 
-        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-            foundry.main(["login", "--tenant", "../elsewhere"])
-        with self.assertRaises(argparse.ArgumentTypeError):
-            foundry_login.tenant_value("a/b")
+        status, output = self.cli("login", "--tenant", "../elsewhere")
+        self.assertEqual(status, 2)
+        self.assertIn("must be a tenant ID or domain name", output)
 
     def test_a_refused_sign_in_is_explained_without_its_details_or_a_file(self):
         refusal = {
@@ -372,7 +372,7 @@ class LoginTests(unittest.TestCase):
         path.parent.mkdir()
         for text in ("not json", "[]", '{"method": "device-code"}'):
             path.write_text(text, encoding="utf-8")
-            with self.assertRaisesRegex(foundry.FoundryError, "run 'mintweir login'"):
+            with self.assertRaisesRegex(FoundryError, "run 'mintweir login'"):
                 foundry_login.credential(SUB)
 
 

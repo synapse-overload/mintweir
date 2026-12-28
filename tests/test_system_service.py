@@ -19,7 +19,6 @@ from unittest import mock
 
 from mintweir import (
     cli,
-    foundry,
     foundry_deployments,
     foundry_setup,
     paths,
@@ -29,6 +28,7 @@ from mintweir import (
     system_service,
     system_state,
 )
+from mintweir.foundry_azure import FoundryError
 
 PACKAGING = Path(__file__).resolve().parents[1] / "packaging" / "systemd"
 ENDPOINT = "https://my-foundry.openai.azure.com/openai/v1"
@@ -131,11 +131,7 @@ class UserTests(SystemStateTestCase):
     def errors(self, *argv):
         output = io.StringIO()
         with contextlib.redirect_stderr(output):
-            try:
-                failed = cli.main(list(argv)) != 0
-            except SystemExit as stop:
-                failed = bool(stop.code)
-        self.assertTrue(failed)
+            self.assertNotEqual(cli.main(list(argv)), 0)
         return output.getvalue()
 
 
@@ -284,7 +280,7 @@ class ServiceTests(ServiceTestCase):
             port = other.getsockname()[1]
             settings.save(port=port)
 
-            with self.assertRaisesRegex(foundry.FoundryError, "not available"):
+            with self.assertRaisesRegex(FoundryError, "not available"):
                 foundry_setup.check_port(port)
 
             for unit in (self.SOCKET, self.SERVICE):
@@ -292,7 +288,7 @@ class ServiceTests(ServiceTestCase):
                 foundry_setup.check_port(port)
 
             settings.save(port=port - 1)
-            with self.assertRaisesRegex(foundry.FoundryError, "not available"):
+            with self.assertRaisesRegex(FoundryError, "not available"):
                 foundry_setup.check_port(port)
 
 
@@ -494,26 +490,34 @@ class CommandTests(unittest.TestCase):
         status, output, _ = self.run_cli("--help")
 
         self.assertEqual(status, 0)
-        account, local = foundry.command_help("x"), proxy.command_help("x")
+        account, local = cli.foundry.commands.commands, cli.proxy.commands.commands
         self.assertFalse(account.keys() & local.keys())
-        for name in account | local:
+        for name in (*account, *local):
             self.assertRegex(output, rf"(?m)^  {name} +\w")
 
-    def test_a_missing_or_unknown_command_shows_the_list(self):
-        for argv in ((), ("bogus",)):
-            status, output, errors = self.run_cli(*argv)
+    def test_a_missing_command_shows_the_list(self):
+        status, output, errors = self.run_cli()
 
-            self.assertEqual((status, output), (2, ""))
-            self.assertIn("setup", errors)
+        self.assertEqual((status, output), (2, ""))
+        self.assertIn("setup", errors)
 
-    def test_each_command_reaches_its_own_parser(self):
-        with mock.patch.object(foundry, "main", return_value=3) as account:
-            self.assertEqual(cli.main(["login", "--tenant", "x"]), 3)
-        account.assert_called_once_with(["login", "--tenant", "x"], program=cli.PROGRAM)
+    def test_the_packaged_command_can_run_the_package(self):
+        command = [sys.executable, "-m", "mintweir.cli"]
+        self.assertIn(" -m mintweir.cli ", self.packaged_command())
 
-        with mock.patch.object(proxy, "main", return_value=4) as local:
-            self.assertEqual(cli.main(["start"]), 4)
-        local.assert_called_once_with(["start"], program=cli.PROGRAM)
+        done = subprocess.run([*command, "bogus"], capture_output=True, check=False)
+        self.assertEqual(done.returncode, 2)
+        self.assertIn(b"mintweir --help", done.stderr)
+
+    @staticmethod
+    def packaged_command():
+        return (PACKAGING.parent / "mintweir.sh").read_text(encoding="utf-8")
+
+    def test_an_unknown_command_is_refused(self):
+        status, output, errors = self.run_cli("bogus")
+
+        self.assertEqual((status, output), (2, ""))
+        self.assertIn("bogus", errors)
 
 
 class PackagedFileTests(unittest.TestCase):

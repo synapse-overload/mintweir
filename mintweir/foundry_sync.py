@@ -1,24 +1,24 @@
 """The sync-deployments and render-config commands."""
 
-import argparse
 from collections.abc import Callable
 import sys
 from typing import Any
 
 from . import foundry_account, foundry_deployments, paths
+from .foundry_account import AccountSelection
 from .foundry_azure import FoundryError
 from .private_files import exclusive_lock
 
 
 def sync_deployments(
-    args: argparse.Namespace, *, report: Callable[[str], None] = print
+    account: AccountSelection, *, report: Callable[[str], None] = print
 ) -> str:
     """Save a key-free snapshot of the account's deployments.
 
     Progress goes to ``report``. Returns the account's endpoint.
     """
     target, endpoint = foundry_account.account_details(
-        foundry_account.resolve_target(args), require_key_auth=False
+        foundry_account.resolve_target(account), require_key_auth=False
     )
     path = foundry_deployments.snapshot_path(paths.state_root(), endpoint)
 
@@ -86,7 +86,7 @@ def _changed_names(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
     )
 
 
-def render_config(args: argparse.Namespace) -> None:
+def render_config(account: AccountSelection) -> None:
     """Sync, then print the LiteLLM configuration to stdout."""
     import yaml
 
@@ -94,7 +94,7 @@ def render_config(args: argparse.Namespace) -> None:
         # Keep stdout clean for the YAML.
         print(message, file=sys.stderr)
 
-    endpoint = sync_deployments(args, report=report)
+    endpoint = sync_deployments(account, report=report)
     try:
         config, notes = foundry_deployments.effective_config(
             paths.POLICY, paths.state_root(), endpoint
