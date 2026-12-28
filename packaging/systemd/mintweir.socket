@@ -8,7 +8,7 @@ ConditionPathExists=/var/lib/mintweir/.secrets/foundry.json
 # port while the service starts, restarts or fails, so that no other user of the
 # machine can take it. "mintweir setup" writes the chosen port to
 # /etc/systemd/system/mintweir.socket.d/port.conf, which replaces this one.
-ListenStream=127.0.0.1:55555
+ListenStream=127.0.0.1:32767
 
 [Install]
 WantedBy=sockets.target

@@ -299,7 +299,9 @@ def _add_entries(
     Returns whether anything was added. An entry with the same identity but
     different settings is a conflict, and nothing should be written. What a
     model can do is no conflict: an entry that does not say gets the known
-    values, and one that does keeps its own.
+    values, and one that does keeps its own. Nor is another port of this
+    machine in an entry that is otherwise ours: it follows the proxy, because
+    whatever listens on the old port would receive the key and the prompts.
     """
     entries = document.setdefault(field, [])
     if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
@@ -316,6 +318,10 @@ def _add_entries(
             entries.append(addition)
             changed = True
             continue
+
+        if len(matches) == 1 and _only_port_differs(matches[0], addition):
+            matches[0]["baseUrl"] = addition["baseUrl"]
+            changed = True
 
         expected = addition
         # Accept the display name that earlier versions of this command wrote.
@@ -341,6 +347,16 @@ def _add_entries(
                 changed = True
 
     return changed
+
+
+def _only_port_differs(entry: dict[str, Any], provider: dict[str, Any]) -> bool:
+    """Whether an entry is this proxy's provider, on another port."""
+    old, new = entry.get("baseUrl"), provider.get("baseUrl")
+    if old == new or not isinstance(old, str):
+        return False
+    if not re.fullmatch(re.escape(f"http://{HOST}:") + r"\d+/v1", old):
+        return False
+    return {**entry, **provider} == {**entry, "baseUrl": new}
 
 
 # --- Running the proxy --------------------------------------------------------
@@ -882,6 +898,16 @@ def _parser(program: str = "proxy") -> argparse.ArgumentParser:
     return parser
 
 
+def _warn_about_unsaved_port(port: int) -> None:
+    """Say that a client may still use the default port of an earlier version."""
+    print(
+        f"Warning: no port was saved, so this uses the default, {port}. Earlier "
+        "versions used 4000 or 55555. If you configured Copilot or Codex with "
+        "one of them, run 'mintweir configure' again for each.",
+        file=sys.stderr,
+    )
+
+
 def _explain(error: Exception, command: str) -> str:
     """Describe an error, with the way to get access that a user lacks."""
     if isinstance(error, PermissionError) and system_state.in_use():
@@ -901,16 +927,21 @@ def main(argv: list[str] | None = None, *, program: str = "proxy") -> int:
     parser = _parser(program)
     args = parser.parse_args(argv or ["start"])
 
+    port_unsaved = False
     try:
         paths.apply_arguments(args)
         if getattr(args, "port", 0) is None:
             args.port = settings.saved_port()
+            port_unsaved = not settings.has_port()
     except (OSError, ValueError) as error:
         parser.error(_explain(error, args.command))
 
     lowest_port = 0 if args.command == "launch" else 1
     if hasattr(args, "port") and not lowest_port <= args.port <= 65535:
         parser.error("port must be between 1 and 65535 (0 selects a port for launch)")
+
+    if port_unsaved:
+        _warn_about_unsaved_port(args.port)
 
     try:
         if hasattr(args, "func"):
@@ -930,6 +961,9 @@ def main(argv: list[str] | None = None, *, program: str = "proxy") -> int:
                 default_model=args.default_model,
                 existing_key=args.existing_proxy_key,
             )
+            if port_unsaved and not system_state.in_use():
+                # From now on a client depends on it, whatever the default is.
+                settings.save(port=args.port)
         elif args.command == "status":
             status(args.port, args.existing_proxy_key)
         else:

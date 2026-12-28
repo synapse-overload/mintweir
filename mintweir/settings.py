@@ -11,8 +11,10 @@ from typing import Any
 from . import paths
 from .private_files import _reject_links, atomic_write
 
-# High enough to stay clear of the ports that other software commonly uses.
-DEFAULT_PORT = 55555
+# The highest port that no system hands out by itself: Linux gives programs that
+# ask for any port one from 32768 up, and Windows and macOS from 49152 up. One of
+# those could be taken before the proxy starts.
+DEFAULT_PORT = 32767
 
 
 def settings_path() -> Path:
@@ -51,6 +53,11 @@ def saved_port() -> int:
     if type(port) is not int or not 1 <= port <= 65535:
         raise _invalid()
     return port
+
+
+def has_port() -> bool:
+    """Whether a port was ever saved, rather than left to the default."""
+    return "port" in _read()
 
 
 def saved_endpoint() -> str:

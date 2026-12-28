@@ -155,7 +155,7 @@ For scripts, containers and images, after `login` or with a
 once:
 
 ```sh
-sudo mintweir setup --non-interactive --subscription SUB --resource-group RG --name ACCOUNT --port 55555 --firewall update
+sudo mintweir setup --non-interactive --subscription SUB --resource-group RG --name ACCOUNT --port 32767 --firewall update
 ```
 
 `--firewall update` adds this machine's public address and leaves other rules alone; with
@@ -165,7 +165,7 @@ sudo mintweir setup --non-interactive --subscription SUB --resource-group RG --n
 directory of a machine that has synced the account, `/var/lib/mintweir/.local/foundry-deployments`:
 
 ```sh
-sudo mintweir setup --endpoint https://ACCOUNT.openai.azure.com --key-file FILE --snapshot SNAPSHOT.json --port 55555
+sudo mintweir setup --endpoint https://ACCOUNT.openai.azure.com --key-file FILE --snapshot SNAPSHOT.json --port 32767
 ```
 
 `--key-file -` reads the Azure key from standard input. There is no flag for the key itself,
@@ -193,14 +193,19 @@ need the proxy. To start one session on a specific deployment, use
 `configure` adds the available proxy models to your normal `~/.copilot/providers.json`,
 without any keys. It does not sign in, deploy, change defaults or rewrite an active session.
 It preserves existing entries, does nothing on a repeat run, and refuses conflicting
-entries. It never prunes or replaces one either: if a sync retires a model or changes its
-underlying model ID, remove just that `litellm` model entry and rerun `configure`. Don't
-edit the provider list concurrently.
+entries. In an entry of its own it updates only the port. It never prunes or replaces one
+either: if a sync retires a model or changes its underlying model ID, remove just that
+`litellm` model entry and rerun `configure`. Don't edit the provider list concurrently.
 
 When a deployment changes in Azure, [sync the deployments](#sync-deployments-from-azure).
 
-**Another port:** the commands use the port saved by `setup`, or else `55555`. To talk to another
-proxy, add `--port` to `configure`, `check` and `status`.
+**Another port:** the commands use the port saved by `setup`, or else `32767`. To talk to another
+proxy, add `--port` to `configure`, `check` and `status`. After changing the port with `setup`, run
+`configure` again for each client.
+
+**Upgrading without a saved port:** the default was 4000 before version 0.4.0, and 55555 in it. If
+you never ran `setup`, the commands warn you that the port has changed; run `configure` again for
+each client, which also saves the port.
 
 **Reusing an existing local key:** `--existing-proxy-key FILE` makes `start` serve with the
 key that an already-open session's provider reads, without creating or replacing it.

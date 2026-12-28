@@ -24,6 +24,7 @@ from mintweir import (
     paths,
     proxy,
     proxy_codex,
+    settings,
 )
 from mintweir.foundry_azure import FoundryError
 from mintweir.foundry_models import pinned_models
@@ -202,6 +203,80 @@ class ProxyTests(unittest.TestCase):
             proxy, "atomic_write", side_effect=AssertionError("unnecessary write")
         ):
             proxy.configure(path, 4011)
+
+    def registered_url(self, path):
+        (provider,) = json.loads(path.read_bytes())["providers"]
+        return provider["baseUrl"]
+
+    def test_configure_moves_its_own_provider_to_another_port(self):
+        self.seed_catalog(deployment("astra"))
+        path = self.directory / "providers.json"
+        proxy.configure(path, 4000)
+        document = json.loads(path.read_bytes())
+        document["providers"][0]["note"] = "mine"
+        path.write_text(json.dumps(document), encoding="utf-8")
+
+        proxy.configure(path, 4011)
+
+        document["providers"][0]["baseUrl"] = proxy.base_url(4011)
+        self.assertEqual(json.loads(path.read_bytes()), document)
+
+    def test_configure_never_moves_a_provider_that_is_not_its_own(self):
+        self.seed_catalog(deployment("astra"))
+        path = self.directory / "providers.json"
+        proxy.configure(path, 4000)
+        own = json.loads(path.read_bytes())["providers"][0]
+
+        for providers in (
+            [own | {"apiKeyCommand": "another key"}],
+            [own | {"baseUrl": "https://elsewhere.example:4000/v1"}],
+            [own | {"baseUrl": "http://127.0.0.1:4000/other"}],
+            [own | {"baseUrl": 4000}],
+            [own, own],
+        ):
+            with self.subTest(providers=providers):
+                original = json.dumps({"providers": providers})
+                path.write_text(original, encoding="utf-8")
+
+                with self.assertRaisesRegex(ValueError, "Conflicting providers"):
+                    proxy.configure(path, 4011)
+
+                self.assertEqual(path.read_text(encoding="utf-8"), original)
+
+    def test_a_client_keeps_its_port_when_the_default_changes(self):
+        self.seed_catalog(deployment("astra"))
+        settings.save(endpoint="https://test.example/openai/v1")
+        path = self.directory / "providers.json"
+        # Configured by an earlier version, which had another default.
+        proxy.configure(path, 55555)
+        configure = ["configure", "--providers-file", str(path)]
+
+        with patch.object(proxy, "start", return_value=0) as start:
+            self.assertEqual(proxy.main(["start"]), 0)
+            self.assertIn("run 'mintweir configure' again", self.stderr.getvalue())
+
+            self.assertEqual(proxy.main(configure), 0)
+            self.assertEqual(self.registered_url(path), proxy.base_url(32767))
+            self.stderr.seek(0)
+            self.stderr.truncate()
+
+            with patch.object(settings, "DEFAULT_PORT", 4999):
+                self.assertEqual(proxy.main(["start"]), 0)
+                self.assertEqual(proxy.main(configure), 0)
+
+        self.assertEqual(start.call_args.args[0], 32767)
+        self.assertEqual(self.registered_url(path), proxy.base_url(32767))
+        self.assertNotIn("Warning", self.stderr.getvalue())
+
+    def test_a_port_given_for_another_proxy_is_not_saved(self):
+        self.seed_catalog(deployment("astra"))
+        path = str(self.directory / "providers.json")
+
+        arguments = ["configure", "--providers-file", path, "--port", "4011"]
+        self.assertEqual(proxy.main(arguments), 0)
+
+        self.assertFalse(settings.has_port())
+        self.assertNotIn("Warning", self.stderr.getvalue())
 
     def test_provider_models_advertise_known_responses_capabilities(self):
         provider, models = proxy.provider_entries(
@@ -483,7 +558,7 @@ class ProxyTests(unittest.TestCase):
             with self.subTest(path=path):
                 original = path.read_bytes()
                 changed = (
-                    original.replace(b":55555/v1", b":4010/v1")
+                    original.replace(b":32767/v1", b":4010/v1")
                     if path == profile
                     else original + b"\n"
                 )
@@ -680,7 +755,7 @@ class ProxyTests(unittest.TestCase):
         with patch.object(proxy, "start", return_value=17) as start:
             self.assertEqual(proxy.main([]), 17)
 
-        start.assert_called_once_with(55555, None, None)
+        start.assert_called_once_with(32767, None, None)
 
     def test_managed_launch_uses_isolated_state_checks_proxy_and_cleans_up(self):
         credentials = self.seed_catalog(deployment("astra"))
