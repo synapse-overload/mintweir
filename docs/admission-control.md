@@ -87,7 +87,8 @@ waits inside the request before any stream byte is sent, LiteLLM's
 did not retry the tested upstream 429s (`RateLimitErrorRetries: 0`). For a
 single deployment the router's default failure-ratio rule requires at least
 1,000 failures and no successes for a 429 cooldown. Other statuses differ:
-one 401 can cool the deployment immediately (see the [integration contract](litellm-contract.md)). The router's
+one 401 can cool the deployment immediately (see the
+[LiteLLM primer](litellm-primer.md#4-router-choosing-a-deployment)). The router's
 `RouterRateLimitError` is treated as a refusal that never reached Azure and its
 cooldown is honored.
 
@@ -552,8 +553,7 @@ left. Cancelled waiters leave the queue at once.
 **One owner.** For a managed Responses or Chat request, the controller is the
 only layer that resends to Azure. Every send it makes was admitted and is
 counted. The pinned LiteLLM has these resend layers; the last column says how
-each is controlled, or that it is not
-([evidence](litellm-contract.md#findings)):
+each is controlled, or that it is not:
 
 | Layer | What decides it | Control |
 | --- | --- | --- |
@@ -563,7 +563,7 @@ each is controlled, or that it is not
 | Comma-separated `model` on Chat | `route_request` sends an `acompletion` whose model contains a comma to every listed deployment (`abatch_completion`, `abatch_completion_fastest_response`) around the wrapper's admission | Refused with 400 `unsupported_model_list` before anything is sent; counted as `rejected_unsupported_model_list` in the status' top-level `counters` |
 | OpenAI client | `max_retries` | The router's own default is 0; the request key is removed |
 | Same-origin redirect (307) | The HTTP client follows redirects; there is no per-route switch | **Not controlled.** A redirect answers instead of processing the request, so the second send is its first accepted one, but it can cost an extra request against RPM |
-| Redirect to another origin | The same client would resend the request, and httpx drops only `Authorization`, so Azure's `api-key` would follow | **Credentials controlled, resend not.** `redirects` removes every credential header when the origin changes ([contract](litellm-contract.md#findings), finding 5); the redirect still costs a request on the target and is not admitted |
+| Redirect to another origin | The same client would resend the request, and httpx drops only `Authorization`, so Azure's `api-key` would follow | **Credentials controlled, resend not.** `redirects` removes every credential header when the origin changes; the redirect still costs a request on the target and is not admitted |
 | Any other HTTP route | LiteLLM also serves `/v1/messages`, realtime sessions, administration and hundreds more, around the wrapper's admission | Refused with 404 before LiteLLM sees it (`client_routes`) |
 | WebSocket client | LiteLLM serves `/v1/responses`, realtime and other routes over WebSocket, around the wrapper's admission | Refused with 403 for every path before LiteLLM sees it (`websockets`) |
 | WebSocket redirect | LiteLLM opens a WebSocket to Azure itself when an HTTP request starts a realtime or live session; the `websockets` library follows a redirect to any host with every header | Those routes are not served, and the redirect is not followed (`websockets`); the connection fails with the redirect's status |
@@ -671,8 +671,7 @@ status it made up or mapped, such as a 529 reported as 503); the error is not a
 mid-stream failure that LiteLLM re-labelled; and an `httpx.HTTPStatusError` for a
 503 response is among its causes. The fourth fact exists because an error event inside a 200 stream can also produce
 a 503 error with the provider's-own-status record set. On the pinned version only
-the mid-stream wrapper (the third fact) tells it from a real 503
-([finding 8](litellm-contract.md#findings)); only a real HTTP
+the mid-stream wrapper (the third fact) tells it from a real 503; only a real HTTP
 response chains the client library's status error. A client that received no bytes
 does not prove a rejection: a timeout, a dropped connection, a 500, 502 or 504, or an error after the first event may all
 have executed. Anything else is settled and raised like any failure.

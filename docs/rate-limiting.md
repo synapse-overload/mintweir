@@ -106,7 +106,7 @@ are dropped, and the proxy refuses to start if the policy configures any.
   priority it earned by waiting.
 - **Exceptions.** A same-origin redirect and connection recovery in LiteLLM's HTTP
   layer cannot be switched off, and resend
-  [without a new admission](litellm-contract.md#findings). A redirect
+  [without a new admission](admission-control.md#retries). A redirect
   to another origin is followed [without any credential
   header](../README.md#credentials-and-configuration); the proxy refuses to start if
   the installed httpx no longer allows that guard.

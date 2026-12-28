@@ -4,7 +4,7 @@ The proxy runs on LiteLLM. This page covers the parts of LiteLLM that the proxy 
 pinned version 1.113.3.
 
 - **Using the proxy?** Read parts 1 to 4.
-- **Changing it?** Read everything, then the [integration contract](litellm-contract.md).
+- **Changing it?** Read everything, then [admission control](admission-control.md).
 
 Each part explains why a concept exists, lists the LiteLLM settings for it, and describes how this
 project uses it, under **Here**. In the diagrams, a thick teal border marks this project's
@@ -285,7 +285,7 @@ For developers. Everything is installed by
 | Listening (uvicorn) | wrapped | the port is taken before LiteLLM loads, so that no other program can take it |
 
 Private parts can change in any release. That is why the version is pinned, and why an upgrade
-goes through the [upgrade gate](litellm-contract.md#upgrade-gate).
+has [its own checks](../CONTRIBUTING.md#upgrading-litellm).
 
 ## Common questions
 

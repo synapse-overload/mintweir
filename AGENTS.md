@@ -25,9 +25,8 @@ commands that manage the Azure account behind it. See [README.md](README.md).
 | `README.md`, `docs/rate-limiting.md` | for users: setup and daily use; limits, counters, settings and telemetry |
 | `docs/run-from-source.md` | for users without a package: running from a checkout with `uv` |
 | `docs/litellm-primer.md` | for both: the LiteLLM concepts used here, and what the proxy overrides |
-| `CONTRIBUTING.md` | for developers: where things are documented, and the local checks |
+| `CONTRIBUTING.md` | for developers: where things are documented, the local checks, and how to upgrade LiteLLM |
 | `docs/admission-control.md` | for developers: why admission control works the way it does |
-| `docs/litellm-contract.md` | for developers: assumptions about the pinned LiteLLM, and the upgrade gate |
 | `.agents/skills/` | skills shared by Copilot CLI, Codex and Claude Code; see its `README.md` |
 | `.agents/vendor/` | the vendored Microsoft Foundry skill, which no agent loads on its own |
 

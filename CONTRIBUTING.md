@@ -10,7 +10,6 @@ checkout, [docs/run-from-source.md](docs/run-from-source.md).
 | [AGENTS.md](AGENTS.md) | module layout, commit format, code conventions and what must never be committed, for people and coding agents alike |
 | [docs/litellm-primer.md](docs/litellm-primer.md) | the LiteLLM concepts used here, and how the proxy uses or overrides each; start here |
 | [docs/admission-control.md](docs/admission-control.md) | why admission control works the way it does, and the evidence for it |
-| [docs/litellm-contract.md](docs/litellm-contract.md) | what the proxy assumes about the pinned LiteLLM, and the checks before upgrading it |
 | [.agents/skills/README.md](.agents/skills/README.md) | the skills and the reviewer role shared by the coding agents |
 | [SECURITY.md](SECURITY.md) | how to report a vulnerability privately |
 
@@ -140,3 +139,37 @@ uv run mypy --platform win32
 - **[mypy](https://mypy.readthedocs.io/)** runs once for Linux and once for Windows.
 
 All are configured in [`pyproject.toml`](pyproject.toml), for the project's Python 3.15.
+
+## Upgrading LiteLLM
+
+The proxy wraps [private parts](docs/litellm-primer.md#where-this-project-hooks-in) of LiteLLM, httpx
+and websockets, which can change in any release. Their versions are therefore pinned in `uv.lock`.
+Before raising LiteLLM's:
+
+1. In a checkout with the old lock file, record how LiteLLM behaves. In one with the new lock file,
+   compare. Neither contacts Azure. Keep the reports out of Git:
+
+   ```text
+   uv run --offline --locked python -m tests.adapter_probe OLD.json
+   uv run --offline --locked python -m tests.adapter_probe NEW.json --compare OLD.json
+   ```
+
+   Exit status 2 means that something changed. Review every difference. A second send under one
+   admission, or a send to another deployment, means that LiteLLM retries by itself again; that has
+   to be switched off first.
+2. Run `uv run --offline --locked python -m tests.adapter_runtime` in both, and compare the settings,
+   the admissions and the tasks left at shutdown.
+3. Run all the checks above. `test_redirects.py`, `test_websockets.py` and `test_client_routes.py` in
+   `tests/proxy/server/` cover the controls that protect the Azure key.
+4. Check in the new source code what the tests cannot notice:
+   - LiteLLM's `is_request_body_safe` still refuses a request body that names another server or a
+     secret, also in parameters that are new in this release.
+   - LiteLLM still opens its WebSocket connections to Azure with `websockets.connect`. Its Rust client
+     (`rust_bridge/responses/websocket.py`) is not covered, and serves only a route that the proxy
+     refuses.
+   - httpx still builds every redirect with `BaseClient._redirect_headers`, and LiteLLM's aiohttp
+     transport still sets `allow_redirects=False`.
+
+Steps 3 and 4 also apply to an upgrade of httpx or websockets. The
+[verify-proxy-contract](.agents/skills/verify-proxy-contract/SKILL.md) skill lists the other internals
+that the proxy depends on.

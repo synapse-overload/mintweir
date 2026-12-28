@@ -23,7 +23,7 @@ evidence at the boundary where that assumption could break:
 | A holder of the proxy key reaches only the client routes, and no request body there sends the Azure key elsewhere | `uv run --locked pytest tests/proxy/server/test_client_routes.py` |
 | A redirect to another origin never carries `api-key`, `Authorization`, `x-api-key` or `Ocp-Apim-Subscription-Key`, and a same-origin one still does | `uv run --locked pytest tests/proxy/server/test_redirects.py` |
 
-For a pin change, follow the [integration contract](../../../docs/litellm-contract.md#upgrade-gate).
+For a pin change, follow [Upgrading LiteLLM](../../../CONTRIBUTING.md#upgrading-litellm).
 Run `uv run --offline --locked python -m tests.adapter_probe BASELINE` on the old
 lock, then the same command with `CANDIDATE --compare BASELINE` on the new lock.
 Use new private output paths. Review every difference, including improvements;
