@@ -6,7 +6,9 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import socket
 import subprocess
+import sys
 import tempfile
 import tomllib
 from typing import override
@@ -88,9 +90,19 @@ def worker(status=0):
     return process
 
 
+def any_port():
+    """Let ``start`` open a free port instead of the one it was given.
+
+    The tests must also pass while a real proxy runs on this machine.
+    """
+    open_listener = proxy._open_listener
+    return patch.object(proxy, "_open_listener", lambda port: open_listener(0))
+
+
 class ConfiguredLocationTests(unittest.TestCase):
     def test_start_uses_the_given_directories_and_passes_them_on(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.enterContext(any_port())
         self.enterContext(patch.dict(os.environ))
         for name in (proxy.BASE_VAR, proxy.KEY_VAR):
             os.environ.pop(name, None)
@@ -140,6 +152,7 @@ class ProxyTests(unittest.TestCase):
         self.enterContext(
             patch.object(paths, "state_root", return_value=self.directory)
         )
+        self.enterContext(any_port())
         self.enterContext(contextlib.redirect_stdout(StringIO()))
         self.stderr = self.enterContext(contextlib.redirect_stderr(StringIO()))
         self.enterContext(patch.dict(os.environ, clear=False))
@@ -808,6 +821,39 @@ class ProxyTests(unittest.TestCase):
         self.assertEqual(kwargs["env"]["LITELLM_MASTER_KEY"], proxy.proxy_key(self.key))
         # LiteLLM imports from its working directory, so it must not be the user's.
         self.assertEqual(kwargs["cwd"], paths.IMPORT_ROOT)
+
+    @unittest.skipIf(os.name == "nt", "Windows does not pass on the socket")
+    def test_the_server_receives_a_port_that_already_listens(self):
+        self.seed_catalog(deployment("astra"))
+        reached = []
+
+        def serve(command, *, env, pass_fds, **_):
+            (descriptor,) = pass_fds
+            self.assertEqual(env[proxy.LISTENER_VARIABLE], str(descriptor))
+            with socket.socket(fileno=os.dup(descriptor)) as listener:
+                # A client that is early waits for the server.
+                socket.create_connection(listener.getsockname(), timeout=5).close()
+                reached.append(command[0])
+            return worker()
+
+        with patch.object(proxy.subprocess, "Popen", side_effect=serve):
+            self.assertEqual(proxy.start(4000, None), 0)
+
+        self.assertEqual(reached, [sys.executable])
+
+    @unittest.skipIf(os.name == "nt", "Windows does not pass on the socket")
+    def test_no_server_starts_on_a_port_of_another_program(self):
+        self.seed_catalog(deployment("astra"))
+        taken = proxy._port_unavailable(4000, OSError("in use"))
+
+        with (
+            patch.object(proxy, "_open_listener", side_effect=taken),
+            patch.object(proxy.subprocess, "Popen") as run,
+        ):
+            self.assertEqual(proxy.main(["start", "--port", "4000"]), 1)
+
+        run.assert_not_called()
+        self.assertIn("Cannot bind", self.stderr.getvalue())
 
     def test_synced_proxy_uses_matching_azure_limits_and_omits_missing_routes(self):
         endpoint = "https://test.example/openai/v1"

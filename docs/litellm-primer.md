@@ -282,6 +282,7 @@ For developers. Everything is installed by
 | HTTP redirects (httpx) | wrapped, private | keep keys from following a redirect elsewhere |
 | WebSockets | refused | admission covers HTTP only |
 | Other HTTP routes | refused | the proxy key would open LiteLLM's administration, and with it the Azure key |
+| Listening (uvicorn) | wrapped | the port is taken before LiteLLM loads, so that no other program can take it |
 
 Private parts can change in any release. That is why the version is pinned, and why an upgrade
 goes through the [upgrade gate](litellm-contract.md#upgrade-gate).

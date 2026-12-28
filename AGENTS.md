@@ -22,8 +22,9 @@ commands that manage the Azure account behind it. See [README.md](README.md).
 | `mintweir/foundry_setup.py`, `mintweir/foundry_setup_screens.py` | the `setup` command: flags and what it configures; its terminal questions |
 | `mintweir/cli.py` | `mintweir`, the one command that the packages install: every subcommand of `foundry` and `proxy` |
 | `mintweir/settings.py` | the port and endpoint that setup saves, readable by users of a system-wide proxy |
-| `mintweir/system_state.py` | who may read each file of a system-wide installation, and restarting its service |
-| `packaging/systemd/` | the service, its account and its directories, for the deb and RPM packages |
+| `mintweir/system_state.py` | who may read each file of a system-wide installation |
+| `mintweir/system_service.py` | the systemd units of that installation: the port that systemd holds, restarts and upgrades |
+| `packaging/systemd/` | the service, its port, its account and its directories, for the deb and RPM packages |
 | `packaging/build.py`, `packaging/scripts/` | builds the runtime and application packages; what they run when installed and removed |
 | `packaging/test-install.sh` | installs, uses and removes the packages; for disposable systems only |
 | `mintweir/foundry_azure.py` | the only place that sends Azure management requests: retries, paging, errors |
@@ -31,7 +32,7 @@ commands that manage the Azure account behind it. See [README.md](README.md).
 | `mintweir/foundry_diagnostics.py` | reasons and recovery steps for deploy and preflight failures |
 | `mintweir/foundry_deployments.py`, `mintweir/foundry_capacity.py` | deployment snapshot and capacity preflight |
 | `mintweir/foundry_models.py` | reads the pinned models and what each can do |
-| `mintweir/foundry_proxy_server.py` | proxy entry point: one worker, status route, request wrapper |
+| `mintweir/foundry_proxy_server.py` | proxy entry point: one worker, the inherited port, status route, request wrapper |
 | `mintweir/foundry_client_routes.py` | the only routes that clients reach; LiteLLM's others would reveal the Azure key |
 | `mintweir/foundry_redirects.py` | keeps Azure credentials from following a redirect to another origin (wraps httpx; fails at startup if httpx changed) |
 | `mintweir/foundry_websockets.py` | refuses WebSocket clients, and WebSocket redirects on LiteLLM's own connections to Azure (fails at startup if websockets changed) |

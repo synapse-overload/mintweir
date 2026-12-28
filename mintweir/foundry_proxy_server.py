@@ -4,9 +4,11 @@ The admission controller keeps its accounting in this process, so the server
 always runs one worker. Extra workers would each admit against the full budget.
 """
 
+import inspect
 import logging
 import os
 import signal
+import socket
 import sys
 from typing import TYPE_CHECKING
 
@@ -14,7 +16,11 @@ from mintweir.foundry_client_routes import STATUS_PATH
 
 if TYPE_CHECKING:
     import click
+    import uvicorn
 
+# Names the file descriptor of the socket to serve on, which "mintweir start"
+# opened, or received from systemd, before this process existed.
+LISTENER_VARIABLE = "MINTWEIR_LISTENER_FD"
 LOG_LEVEL_VARIABLE = "FOUNDRY_ADMISSION_LOG_LEVEL"
 
 
@@ -100,6 +106,35 @@ def install_status_route() -> None:
     app.router.routes.insert(0, app.router.routes.pop())
 
 
+def serve_inherited_listener() -> None:
+    """Make the server use the socket that its parent opened, if there is one.
+
+    LiteLLM can only open a port itself, after loading for up to a minute. Until
+    then any program on this machine could take the port, and would receive the
+    clients' key and prompts.
+    """
+    descriptor = os.environ.pop(LISTENER_VARIABLE, None)
+    if descriptor is None:
+        return
+
+    import uvicorn
+
+    current = uvicorn.Server.run
+    if list(inspect.signature(current).parameters) != ["self", "sockets"]:
+        raise RuntimeError(
+            "uvicorn changed Server.run; the use of the inherited port in"
+            " foundry_proxy_server.py needs review."
+        )
+
+    listener = socket.socket(fileno=int(descriptor))
+    listener.set_inheritable(False)
+
+    def run(self: uvicorn.Server, sockets: list[socket.socket] | None = None) -> None:
+        current(self, sockets=[listener])
+
+    uvicorn.Server.run = run  # type: ignore[method-assign]
+
+
 def flush_telemetry(signum: int, frame: object) -> None:
     """Write the last telemetry records, then let the signal end the process.
 
@@ -144,10 +179,11 @@ def main() -> None:
 
     configure_logging()
     # Azure's api-key must never follow a redirect to another origin. This
-    # raises if httpx or websockets changed, so an upgrade cannot silently lose
-    # the guard. WebSocket clients are refused: admission covers HTTP only. So are
-    # LiteLLM's administration routes, which can reveal the key.
+    # raises if httpx, websockets or uvicorn changed, so an upgrade cannot
+    # silently lose a guard. WebSocket clients are refused: admission covers HTTP
+    # only. So are LiteLLM's administration routes, which can reveal the key.
     try:
+        serve_inherited_listener()
         foundry_redirects.install()
         foundry_client_routes.install(proxy_server.app)
         foundry_websockets.install(proxy_server.app)

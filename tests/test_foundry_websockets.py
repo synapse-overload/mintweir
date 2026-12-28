@@ -221,16 +221,18 @@ class ProxyServer:
             if every_route
             else ("-m", "mintweir.foundry_proxy_server")
         )
-        server = subprocess.Popen(
-            [
-                *(sys.executable, *program, "--config", str(config)),
-                *("--host", "127.0.0.1", "--port", str(port)),
-            ],
-            cwd=folder,
-            env=environment,
-            stdout=self.log,
-            stderr=subprocess.STDOUT,
-        )
+        with proxy._own_port(port) as listener:
+            server = subprocess.Popen(
+                [
+                    *(sys.executable, *program, "--config", str(config)),
+                    *("--host", "127.0.0.1", "--port", str(port)),
+                ],
+                cwd=folder,
+                env=environment | proxy._listener_variable(listener),
+                stdout=self.log,
+                stderr=subprocess.STDOUT,
+                pass_fds=proxy._descriptors(listener),
+            )
         self.test.addCleanup(server.wait)
         self.test.addCleanup(server.kill)
 

@@ -72,8 +72,8 @@ The packages are not signed. To check a download, get
 This adds the `mintweir` command and a system service, which starts with the machine once
 it is [set up](#set-up-a-machine).
 
-- **Upgrade:** install the files of a newer release the same way. Settings and keys stay, and a
-  running service restarts. If the release still needs the runtime you have, only the small
+- **Upgrade:** install the files of a newer release the same way. Settings, keys and the port stay,
+  and a running service restarts. If the release still needs the runtime you have, only the small
   `mintweir` file is needed.
 - **Remove:** remove both packages with `apt`, `dnf` or `zypper`. The keys and settings stay in
   `/var/lib/mintweir` until you delete that directory; `apt purge` deletes it for you.
@@ -143,7 +143,10 @@ mintweir check
 ```
 
 The service is an ordinary systemd service: `sudo systemctl restart mintweir` restarts
-it, and `sudo journalctl -u mintweir` shows its log.
+it, and `sudo journalctl -u mintweir` shows its log. systemd keeps the proxy's port open even while
+the service is stopped, so that no other user of the machine can listen there and receive your key
+and prompts. A request then starts the service again. To stop both, run
+`sudo systemctl stop mintweir.socket mintweir`.
 
 ### Without questions
 

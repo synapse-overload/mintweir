@@ -16,6 +16,17 @@ as() { user=$1; shift; runuser -u "$user" -- "$@"; }
 refused() { if "$@" >"$work/refused" 2>&1; then fail "was allowed: $*"; fi; }
 with_systemd() { [ -d /run/systemd/system ]; }
 
+# Try to listen on the proxy's port, as a program that wants to receive the
+# clients' keys would.
+take_port() {
+    as stranger /usr/lib/mintweir/bin/python3 -I -c '
+import socket
+with socket.socket() as thief:
+    thief.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    thief.bind(("127.0.0.1", 4100))
+    thief.listen()'
+}
+
 # POST to a route of the proxy as a member of the group; prints the status.
 post_as_member() {
     as member /usr/lib/mintweir/bin/python3 -I -c '
@@ -95,6 +106,8 @@ set_up
 if with_systemd; then
     systemctl is-active mintweir
     systemctl is-enabled mintweir
+    systemctl is-active mintweir.socket
+    systemctl is-enabled mintweir.socket
     [ "$(ps -o user= -p "$(systemctl show -P MainPID mintweir)")" = mintweir ] ||
         fail "the service does not run under its own account"
 else
@@ -135,6 +148,20 @@ refused as mintweir touch "$state/.secrets/new"
 refused as mintweir touch "$state/.local/new"
 refused as mintweir touch /usr/lib/mintweir/new
 
+say "The port stays with the proxy"
+refused take_port
+if with_systemd; then
+    systemctl stop mintweir.service
+    refused take_port
+    # The request of a client starts the service again, and is answered.
+    as member mintweir check || wait_until_ready
+    systemctl is-active mintweir
+
+    systemctl kill --signal=KILL --kill-whom=all mintweir.service
+    refused take_port
+    wait_until_ready
+fi
+
 say "Install again, as an upgrade does"
 key=$(cksum <"$state/.secrets/proxy.key")
 install
@@ -147,7 +174,7 @@ fi
 
 say "Remove"
 remove
-if with_systemd && systemctl is-active mintweir; then
+if with_systemd && { systemctl is-active mintweir || systemctl is-active mintweir.socket; }; then
     fail "the service outlived its package"
 fi
 [ ! -e /usr/bin/mintweir ] || fail "the command was left behind"
@@ -156,6 +183,7 @@ fi
 if command -v apt-get >/dev/null; then
     apt-get purge -qq -y mintweir >/dev/null
     [ ! -e "$state" ] || fail "purge kept the keys"
+    [ ! -e /etc/systemd/system/mintweir.socket.d ] || fail "purge kept the port"
 fi
 
 say "Everything passed"

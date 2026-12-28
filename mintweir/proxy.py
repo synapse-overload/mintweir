@@ -26,7 +26,7 @@ import yaml
 from . import paths, settings, system_state, telemetry_replay, telemetry_report
 from .foundry_deployments import effective_config
 from .foundry_models import pinned_model
-from .foundry_proxy_server import STATUS_PATH
+from .foundry_proxy_server import LISTENER_VARIABLE, STATUS_PATH
 from .private_files import _reject_links, atomic_write
 from .proxy_codex import configure_codex
 from .upstream_credentials import (
@@ -43,6 +43,9 @@ from .upstream_credentials import (
 HOST = "127.0.0.1"
 PROVIDER = "litellm"
 STARTUP_TIMEOUT_SECONDS = 60
+
+# The first descriptor that systemd passes to a service.
+SYSTEMD_DESCRIPTOR = 3
 
 # Variables that must not leak from this shell into a managed Copilot session.
 # Every COPILOT_PROVIDER_* variable is removed as well.
@@ -368,8 +371,9 @@ def write_config(directory: str | Path, config: dict[str, Any]) -> Path:
 def _set_proxy_runtime(environment: dict[str, str], key: str) -> None:
     environment.update(LITELLM_MASTER_KEY=key, LITELLM_RUST_FIRST="false")
     environment.pop("_LITELLM_GATEWAY_SUPERVISED", None)
-    # Only this process may report to systemd.
-    environment.pop("NOTIFY_SOCKET", None)
+    # Only this process may report to systemd, and take a port from it.
+    for name in ("NOTIFY_SOCKET", "LISTEN_PID", "LISTEN_FDS", "LISTEN_FDNAMES"):
+        environment.pop(name, None)
 
 
 @contextmanager
@@ -406,11 +410,69 @@ def _server_arguments(config_path: Path, port: int) -> list[str]:
     ]
 
 
-def _report_readiness(process: subprocess.Popen[bytes], port: int) -> None:
-    """Tell systemd when the proxy accepts connections, if systemd asked.
+def _systemd_listener(port: int) -> socket.socket | None:
+    """Return the socket that systemd opened for this process, if it did.
+
+    See mintweir.socket among the packaged units, and sd_listen_fds(3).
+    """
+    if os.environ.get("LISTEN_PID") != str(os.getpid()):
+        return None
+    if os.environ.get("LISTEN_FDS") != "1":
+        raise ValueError("Expected one socket from systemd.")
+
+    listener = socket.socket(fileno=SYSTEMD_DESCRIPTOR)
+    address = listener.getsockname()
+    if address != (HOST, port):
+        listener.close()
+        raise ValueError(
+            f"systemd listens on {address}, but the proxy is configured for port "
+            f"{port}. Run 'sudo mintweir setup' again."
+        )
+    return listener
+
+
+@contextmanager
+def _own_port(port: int) -> Iterator[socket.socket | None]:
+    """Listen on the port before the server exists, which then takes it over.
+
+    LiteLLM loads for up to a minute before it opens a port. Another user of
+    this machine could take it first and receive the clients' key and prompts.
+    Only listening prevents that: a port that is merely bound can be taken.
+    Clients that connect early wait until the server answers.
+
+    Yields None on Windows, where a child cannot inherit the socket this way and
+    the server opens the port itself.
+    """
+    if sys.platform != "win32":
+        with _systemd_listener(port) or _open_listener(port) as listener:
+            yield listener
+    else:
+        yield None
+
+
+def _open_listener(port: int) -> socket.socket:
+    listener = socket.socket()
+    try:
+        # A restart must not wait for the old connections to expire.
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind((HOST, port))
+        listener.listen()
+    except OSError as error:
+        listener.close()
+        raise _port_unavailable(port, error) from None
+    return listener
+
+
+def _port_unavailable(port: int, error: OSError) -> ValueError:
+    return ValueError(f"Cannot bind the managed proxy to {HOST}:{port}: {error}")
+
+
+def _report_readiness(process: subprocess.Popen[bytes], port: int, token: str) -> None:
+    """Tell systemd when the proxy answers requests, if systemd asked.
 
     A unit of the type "notify" is started only then, so that what depends on
-    it, and the person who started it, do not meet a closed port.
+    it, and the person who started it, do not meet a proxy that is still
+    loading. An open port says nothing, because it is open from the beginning.
     """
     if sys.platform != "win32":
         address = os.environ.get("NOTIFY_SOCKET")
@@ -419,9 +481,9 @@ def _report_readiness(process: subprocess.Popen[bytes], port: int) -> None:
 
         while process.poll() is None:
             try:
-                with socket.create_connection((HOST, port), timeout=1):
-                    break
-            except OSError:
+                _get_json(port, token, STATUS_PATH, timeout=5)
+                break
+            except OSError, HTTPException, ValueError:
                 time.sleep(0.2)
         else:
             return
@@ -438,7 +500,8 @@ def start(port: int, credentials: Path | None, existing_key: Path | None = None)
     config, environment = prepare_proxy(credentials)
 
     key_path = existing_key or default_key_path()
-    _set_proxy_runtime(environment, proxy_key(key_path, create=not existing_key))
+    token = proxy_key(key_path, create=not existing_key)
+    _set_proxy_runtime(environment, token)
 
     with (
         _clean_exit_on_sigterm(),
@@ -450,12 +513,27 @@ def start(port: int, credentials: Path | None, existing_key: Path | None = None)
             "mintweir.foundry_proxy_server",
             *_server_arguments(write_config(directory, config), port),
         ]
-        process = subprocess.Popen(command, env=environment, cwd=paths.IMPORT_ROOT)
+        with _own_port(port) as listener:
+            process = subprocess.Popen(
+                command,
+                env=environment | _listener_variable(listener),
+                cwd=paths.IMPORT_ROOT,
+                pass_fds=_descriptors(listener),
+            )
         try:
-            _report_readiness(process, port)
+            _report_readiness(process, port, token)
             return process.wait()
         finally:
             stop_proxy(process)
+
+
+def _descriptors(listener: socket.socket | None) -> tuple[int, ...]:
+    return () if listener is None else (listener.fileno(),)
+
+
+def _listener_variable(listener: socket.socket | None) -> dict[str, str]:
+    """Tell the server which descriptor to serve on; see LISTENER_VARIABLE."""
+    return {} if listener is None else {LISTENER_VARIABLE: str(listener.fileno())}
 
 
 # --- Checking a running proxy -------------------------------------------------
@@ -636,12 +714,14 @@ def launch_port(port: int) -> int:
         # sys.platform, not os.name, so that mypy can follow the branch.
         if sys.platform == "win32":
             server.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            # Connections of a proxy that just stopped do not make a port busy.
+            server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             server.bind((HOST, port))
+            server.listen()
         except OSError as error:
-            raise ValueError(
-                f"Cannot bind the managed proxy to {HOST}:{port}: {error}"
-            ) from None
+            raise _port_unavailable(port, error) from None
 
         bound_port: int = server.getsockname()[1]
         return bound_port
@@ -669,16 +749,18 @@ def _spawn_proxy(
             sysconfig.get_path("purelib"),
         ]
 
-    return subprocess.Popen(
-        [*command, *_server_arguments(config_path, port)],
-        env=environment,
-        cwd=paths.IMPORT_ROOT,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.STDOUT,
-        start_new_session=sys.platform != "win32",
-        creationflags=new_group,
-    )
+    with _own_port(port) as listener:
+        return subprocess.Popen(
+            [*command, *_server_arguments(config_path, port)],
+            env=environment | _listener_variable(listener),
+            cwd=paths.IMPORT_ROOT,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.STDOUT,
+            start_new_session=sys.platform != "win32",
+            creationflags=new_group,
+            pass_fds=_descriptors(listener),
+        )
 
 
 def wait_for_proxy(

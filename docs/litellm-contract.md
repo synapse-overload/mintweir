@@ -382,7 +382,8 @@ serves four routes only. On the two that run inference, LiteLLM's own
 secret. Every LiteLLM upgrade must pass
 `uv run --offline --locked pytest tests/test_foundry_client_routes.py`, which
 attacks the real entry point. Review the new release's request parameters too:
-that test only knows the attacks it lists.
+that test only knows the attacks it lists. It also covers the inherited port,
+which replaces `uvicorn.Server.run`.
 
 WebSockets have their own control,
 [`foundry_websockets`](../mintweir/foundry_websockets.py). It refuses every

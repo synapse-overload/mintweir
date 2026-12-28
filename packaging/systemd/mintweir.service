@@ -5,6 +5,11 @@ Wants=network-online.target
 After=network-online.target
 # Before "mintweir setup" there is nothing to serve.
 ConditionPathExists=/var/lib/mintweir/.secrets/foundry.json
+# systemd holds the port and hands it over; see mintweir.socket.
+Requires=mintweir.socket
+After=mintweir.socket
+# Too many failed starts would make systemd give up the port as well.
+StartLimitIntervalSec=0
 
 [Service]
 # The proxy reports when it accepts requests. LiteLLM can take over a minute to
@@ -53,3 +58,4 @@ SystemCallArchitectures=native
 
 [Install]
 WantedBy=multi-user.target
+Also=mintweir.socket
