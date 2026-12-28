@@ -26,6 +26,7 @@ from mintweir import (
     proxy_codex,
     settings,
 )
+from mintweir.cli import proxy as proxy_cli
 from mintweir.foundry_azure import FoundryError
 from mintweir.foundry_models import pinned_models
 
@@ -132,7 +133,7 @@ class ConfiguredLocationTests(unittest.TestCase):
 
         arguments = ["--state-dir", str(state), "--runtime-dir", str(runtime)]
         with patch.object(proxy.subprocess, "Popen", side_effect=serve) as run:
-            self.assertEqual(proxy.main(["start", *arguments]), 0)
+            self.assertEqual(proxy_cli.main(["start", *arguments]), 0)
 
         run.assert_called_once()
         self.assertTrue((state / ".secrets" / "proxy.key").is_file())
@@ -187,7 +188,7 @@ class ProxyTests(unittest.TestCase):
         path.write_text(
             json.dumps({"models": [unrelated, existing], "metadata": {"keep": True}})
         )
-        proxy.configure(path, 4011)
+        proxy.configure(proxy.ConfigureOptions(4011, providers_file=path))
         registered = json.loads(path.read_text(encoding="utf-8"))
 
         self.assertEqual(registered["metadata"], {"keep": True})
@@ -202,7 +203,7 @@ class ProxyTests(unittest.TestCase):
         with patch.object(
             proxy, "atomic_write", side_effect=AssertionError("unnecessary write")
         ):
-            proxy.configure(path, 4011)
+            proxy.configure(proxy.ConfigureOptions(4011, providers_file=path))
 
     def registered_url(self, path):
         (provider,) = json.loads(path.read_bytes())["providers"]
@@ -211,12 +212,12 @@ class ProxyTests(unittest.TestCase):
     def test_configure_moves_its_own_provider_to_another_port(self):
         self.seed_catalog(deployment("astra"))
         path = self.directory / "providers.json"
-        proxy.configure(path, 4000)
+        proxy.configure(proxy.ConfigureOptions(4000, providers_file=path))
         document = json.loads(path.read_bytes())
         document["providers"][0]["note"] = "mine"
         path.write_text(json.dumps(document), encoding="utf-8")
 
-        proxy.configure(path, 4011)
+        proxy.configure(proxy.ConfigureOptions(4011, providers_file=path))
 
         document["providers"][0]["baseUrl"] = proxy.base_url(4011)
         self.assertEqual(json.loads(path.read_bytes()), document)
@@ -224,7 +225,7 @@ class ProxyTests(unittest.TestCase):
     def test_configure_never_moves_a_provider_that_is_not_its_own(self):
         self.seed_catalog(deployment("astra"))
         path = self.directory / "providers.json"
-        proxy.configure(path, 4000)
+        proxy.configure(proxy.ConfigureOptions(4000, providers_file=path))
         own = json.loads(path.read_bytes())["providers"][0]
 
         for providers in (
@@ -239,7 +240,7 @@ class ProxyTests(unittest.TestCase):
                 path.write_text(original, encoding="utf-8")
 
                 with self.assertRaisesRegex(ValueError, "Conflicting providers"):
-                    proxy.configure(path, 4011)
+                    proxy.configure(proxy.ConfigureOptions(4011, providers_file=path))
 
                 self.assertEqual(path.read_text(encoding="utf-8"), original)
 
@@ -248,23 +249,23 @@ class ProxyTests(unittest.TestCase):
         settings.save(endpoint="https://test.example/openai/v1")
         path = self.directory / "providers.json"
         # Configured by an earlier version, which had another default.
-        proxy.configure(path, 55555)
+        proxy.configure(proxy.ConfigureOptions(55555, providers_file=path))
         configure = ["configure", "--providers-file", str(path)]
 
         with patch.object(proxy, "start", return_value=0) as start:
-            self.assertEqual(proxy.main(["start"]), 0)
+            self.assertEqual(proxy_cli.main(["start"]), 0)
             self.assertIn("run 'mintweir configure' again", self.stderr.getvalue())
 
-            self.assertEqual(proxy.main(configure), 0)
+            self.assertEqual(proxy_cli.main(configure), 0)
             self.assertEqual(self.registered_url(path), proxy.base_url(32767))
             self.stderr.seek(0)
             self.stderr.truncate()
 
             with patch.object(settings, "DEFAULT_PORT", 4999):
-                self.assertEqual(proxy.main(["start"]), 0)
-                self.assertEqual(proxy.main(configure), 0)
+                self.assertEqual(proxy_cli.main(["start"]), 0)
+                self.assertEqual(proxy_cli.main(configure), 0)
 
-        self.assertEqual(start.call_args.args[0], 32767)
+        self.assertEqual(start.call_args.args[0].port, 32767)
         self.assertEqual(self.registered_url(path), proxy.base_url(32767))
         self.assertNotIn("Warning", self.stderr.getvalue())
 
@@ -273,7 +274,7 @@ class ProxyTests(unittest.TestCase):
         path = str(self.directory / "providers.json")
 
         arguments = ["configure", "--providers-file", path, "--port", "4011"]
-        self.assertEqual(proxy.main(arguments), 0)
+        self.assertEqual(proxy_cli.main(arguments), 0)
 
         self.assertFalse(settings.has_port())
         self.assertNotIn("Warning", self.stderr.getvalue())
@@ -326,7 +327,7 @@ class ProxyTests(unittest.TestCase):
             deployment("sol", model="gpt-6.2-sol"),
         )
         path = self.directory / "providers.json"
-        proxy.configure(path, 4000)
+        proxy.configure(proxy.ConfigureOptions(4000, providers_file=path))
         complete = json.loads(path.read_text(encoding="utf-8"))
 
         # As an earlier version wrote it, but with one limit the user chose.
@@ -337,7 +338,7 @@ class ProxyTests(unittest.TestCase):
         earlier["models"][0]["maxPromptTokens"] = 100_000
         path.write_text(json.dumps(earlier), encoding="utf-8")
 
-        proxy.configure(path, 4000)
+        proxy.configure(proxy.ConfigureOptions(4000, providers_file=path))
 
         complete["models"][0]["maxPromptTokens"] = 100_000
         self.assertEqual(json.loads(path.read_text(encoding="utf-8")), complete)
@@ -356,7 +357,7 @@ class ProxyTests(unittest.TestCase):
                 path.write_bytes(original.encode())
 
                 with self.assertRaises(ValueError):
-                    proxy.configure(path, 4000)
+                    proxy.configure(proxy.ConfigureOptions(4000, providers_file=path))
 
                 self.assertEqual(path.read_bytes(), original.encode())
 
@@ -377,7 +378,7 @@ class ProxyTests(unittest.TestCase):
         self.seed_catalog(deployment("astra"))
         args = ["configure", "--client", "codex"]
 
-        self.assertEqual(proxy.main(args), 0, self.stderr.getvalue())
+        self.assertEqual(proxy_cli.main(args), 0, self.stderr.getvalue())
         profile, catalog = real / "foundry.config.toml", real / "foundry.models.json"
         config = tomllib.loads(profile.read_text(encoding="utf-8"))
         self.assertEqual(Path(config["model_catalog_json"]), catalog)
@@ -387,7 +388,7 @@ class ProxyTests(unittest.TestCase):
         catalog.symlink_to(moved)
         before = profile.read_bytes(), moved.read_bytes()
         self.seed_catalog(deployment("terra"))
-        self.assertEqual(proxy.main(args), 1)
+        self.assertEqual(proxy_cli.main(args), 1)
         self.assertIn("Refusing symbolic link", self.stderr.getvalue())
         self.assertEqual((profile.read_bytes(), moved.read_bytes()), before)
 
@@ -404,7 +405,7 @@ class ProxyTests(unittest.TestCase):
             for client in ("codex", "copilot"):
                 args = ["configure", "--client", client]
                 self.assertEqual(
-                    proxy.main([*args, "--existing-proxy-key", relative]),
+                    proxy_cli.main([*args, "--existing-proxy-key", relative]),
                     0,
                     self.stderr.getvalue(),
                 )
@@ -432,7 +433,7 @@ class ProxyTests(unittest.TestCase):
         missing = self.directory / "missing.key"
         args = ["configure", "--client", "codex", "--existing-proxy-key", str(missing)]
 
-        self.assertEqual(proxy.main(args), 1)
+        self.assertEqual(proxy_cli.main(args), 1)
         self.assertFalse(profile.exists() or catalog.exists() or missing.exists())
 
     def test_codex_profile_uses_only_served_aliases_and_reads_the_local_key(self):
@@ -452,7 +453,7 @@ class ProxyTests(unittest.TestCase):
             patch.object(subprocess, "run") as run,
         ):
             run.return_value.stdout = json.dumps({"models": [bundled]}).encode()
-            code = proxy.main(
+            code = proxy_cli.main(
                 [
                     "configure",
                     "--client",
@@ -506,13 +507,13 @@ class ProxyTests(unittest.TestCase):
         profile, catalog = self.codex_files()
         self.seed_catalog(deployment("astra"), deployment("terra"))
         args = ["configure", "--client", "codex"]
-        self.assertEqual(proxy.main([*args, "--default-model", "terra"]), 0)
+        self.assertEqual(proxy_cli.main([*args, "--default-model", "terra"]), 0)
         with patch.object(proxy_codex, "atomic_write") as write:
-            self.assertEqual(proxy.main(args), 0)
+            self.assertEqual(proxy_cli.main(args), 0)
             write.assert_not_called()
 
         self.seed_catalog(deployment("sol"), deployment("terra"))
-        self.assertEqual(proxy.main([*args, "--port", "4444"]), 0)
+        self.assertEqual(proxy_cli.main([*args, "--port", "4444"]), 0)
         config = tomllib.loads(profile.read_text(encoding="utf-8"))
         self.assertEqual(config["model"], "terra")
         self.assertIn(
@@ -524,7 +525,7 @@ class ProxyTests(unittest.TestCase):
         )
 
         self.seed_catalog(deployment("sol"))
-        self.assertEqual(proxy.main(args), 0)
+        self.assertEqual(proxy_cli.main(args), 0)
         self.assertEqual(
             tomllib.loads(profile.read_text(encoding="utf-8"))["model"], "sol"
         )
@@ -534,13 +535,13 @@ class ProxyTests(unittest.TestCase):
         profile, _catalog = self.codex_files()
         self.seed_catalog(deployment("astra"), deployment("terra"))
         args = ["configure", "--client", "codex"]
-        self.assertEqual(proxy.main(args), 0)
+        self.assertEqual(proxy_cli.main(args), 0)
         text = profile.read_text(encoding="utf-8").replace(
             'model = "astra"', 'model = "terra"\nmodel_reasoning_effort = "low"'
         )
         settings = '\n[projects."example"]\ntrust_level = "trusted" # keep\n'
         profile.write_text(text + settings, encoding="utf-8")
-        self.assertEqual(proxy.main([*args, "--port", "4555"]), 0)
+        self.assertEqual(proxy_cli.main([*args, "--port", "4555"]), 0)
         updated = profile.read_text(encoding="utf-8")
         config = tomllib.loads(updated)
         self.assertEqual(config["model"], "terra")
@@ -553,7 +554,7 @@ class ProxyTests(unittest.TestCase):
         profile, catalog = self.codex_files()
         self.seed_catalog(deployment("astra"))
         args = ["configure", "--client", "codex"]
-        self.assertEqual(proxy.main(args), 0)
+        self.assertEqual(proxy_cli.main(args), 0)
         for path in (profile, catalog):
             with self.subTest(path=path):
                 original = path.read_bytes()
@@ -564,7 +565,7 @@ class ProxyTests(unittest.TestCase):
                 )
                 path.write_bytes(changed)
                 before = profile.read_bytes(), catalog.read_bytes()
-                self.assertEqual(proxy.main([*args, "--port", "4011"]), 1)
+                self.assertEqual(proxy_cli.main([*args, "--port", "4011"]), 1)
                 self.assertEqual((profile.read_bytes(), catalog.read_bytes()), before)
                 path.write_bytes(original)
 
@@ -573,7 +574,7 @@ class ProxyTests(unittest.TestCase):
         profile, catalog = self.codex_files()
         self.seed_catalog(deployment("astra"))
         args = ["configure", "--client", "codex"]
-        self.assertEqual(proxy.main(args), 0)
+        self.assertEqual(proxy_cli.main(args), 0)
         before = profile.read_bytes(), catalog.read_bytes()
         self.seed_catalog(deployment("terra"))
 
@@ -583,7 +584,7 @@ class ProxyTests(unittest.TestCase):
             proxy.atomic_write(path, text, replace=replace)
 
         with patch.object(proxy_codex, "atomic_write", side_effect=write):
-            self.assertEqual(proxy.main(args), 1)
+            self.assertEqual(proxy_cli.main(args), 1)
         self.assertEqual((profile.read_bytes(), catalog.read_bytes()), before)
 
     def test_codex_invalid_options_or_unavailable_cli_do_not_publish_files(self):
@@ -593,11 +594,15 @@ class ProxyTests(unittest.TestCase):
         os.environ["COPILOT_PROVIDERS_CONFIG"] = str(providers)
         args = ["configure", "--client", "codex"]
         with patch.object(shutil, "which", return_value=None):
-            self.assertEqual(proxy.main([*args, "--default-model", "missing"]), 1)
+            self.assertEqual(proxy_cli.main([*args, "--default-model", "missing"]), 1)
             self.assertIn("Unknown deployment", self.stderr.getvalue())
-            self.assertEqual(proxy.main([*args, "--providers-file", str(providers)]), 1)
-            self.assertEqual(proxy.main(["configure", "--default-model", "astra"]), 1)
-            self.assertEqual(proxy.main(args), 1)
+            self.assertEqual(
+                proxy_cli.main([*args, "--providers-file", str(providers)]), 1
+            )
+            self.assertEqual(
+                proxy_cli.main(["configure", "--default-model", "astra"]), 1
+            )
+            self.assertEqual(proxy_cli.main(args), 1)
             self.assertIn("Codex CLI was not found", self.stderr.getvalue())
         self.assertFalse(any(path.exists() for path in (profile, catalog, providers)))
 
@@ -738,7 +743,7 @@ class ProxyTests(unittest.TestCase):
                 connect.return_value.getresponse.return_value = response
 
                 with self.assertRaisesRegex(ValueError, error):
-                    proxy.check(4011)
+                    proxy.check(proxy.CheckOptions(4011))
 
                 connect.return_value.request.assert_called_once_with(
                     "GET", "/v1/models", headers={"Authorization": f"Bearer {token}"}
@@ -753,9 +758,9 @@ class ProxyTests(unittest.TestCase):
 
     def test_bare_proxy_command_starts_with_default_settings(self):
         with patch.object(proxy, "start", return_value=17) as start:
-            self.assertEqual(proxy.main([]), 17)
+            self.assertEqual(proxy_cli.main([]), 17)
 
-        start.assert_called_once_with(32767, None, None)
+        start.assert_called_once_with(proxy.StartOptions(32767))
 
     def test_managed_launch_uses_isolated_state_checks_proxy_and_cleans_up(self):
         credentials = self.seed_catalog(deployment("astra"))
@@ -802,7 +807,7 @@ class ProxyTests(unittest.TestCase):
                 proxy, "stop_proxy", side_effect=lambda _: events.append("stop")
             ) as stop,
         ):
-            result = proxy.main(
+            result = proxy_cli.main(
                 [
                     "launch",
                     "--home",
@@ -845,11 +850,34 @@ class ProxyTests(unittest.TestCase):
             run.return_value.returncode = 17
 
             self.assertEqual(
-                proxy.launch(self.directory / "isolated", 0, None, args), 17
+                proxy.launch(
+                    proxy.LaunchOptions(
+                        self.directory / "isolated", copilot_args=tuple(args)
+                    )
+                ),
+                17,
             )
 
         self.assertEqual(run.call_args.args[0], [str(node), str(loader), *args])
         self.assertFalse(run.call_args.kwargs.get("shell", False))
+
+    def test_only_arguments_after_two_dashes_reach_copilot(self):
+        with patch.object(proxy, "launch", return_value=0) as launch:
+            for given, passed in (
+                (["--", "--port", "9", "--", "-x"], ("--port", "9", "--", "-x")),
+                (["--"], ()),
+                ([], ()),
+            ):
+                self.assertEqual(proxy_cli.main(["launch", *given]), 0)
+                launch.assert_called_with(proxy.LaunchOptions(copilot_args=passed))
+
+            launch.reset_mock()
+            self.assertEqual(proxy_cli.main(["launch", "stray", "--", "-x"]), 2)
+            launch.assert_not_called()
+
+    def test_ctrl_c_ends_a_command_with_its_usual_status(self):
+        with patch.object(proxy, "start", side_effect=KeyboardInterrupt):
+            self.assertEqual(proxy_cli.main(["start"]), 130)
 
     def test_managed_launch_failure_never_starts_copilot_and_stops_its_proxy(self):
         self.seed_catalog(deployment("astra"))
@@ -863,7 +891,7 @@ class ProxyTests(unittest.TestCase):
             patch.object(proxy.subprocess, "run") as run,
             patch.object(proxy, "stop_proxy") as stop,
         ):
-            self.assertEqual(proxy.main(["launch", "--home", str(home)]), 1)
+            self.assertEqual(proxy_cli.main(["launch", "--home", str(home)]), 1)
             run.assert_not_called()
             stop.assert_called_once_with(spawn.return_value)
 
@@ -883,7 +911,7 @@ class ProxyTests(unittest.TestCase):
             ),
             patch.object(proxy.subprocess, "Popen", return_value=worker(17)) as run,
         ):
-            self.assertEqual(proxy.start(4012, None), 17)
+            self.assertEqual(proxy.start(proxy.StartOptions(4012)), 17)
             self.assertNotIn("LITELLM_MASTER_KEY", os.environ)
 
         args, kwargs = run.call_args
@@ -912,7 +940,7 @@ class ProxyTests(unittest.TestCase):
             return worker()
 
         with patch.object(proxy.subprocess, "Popen", side_effect=serve):
-            self.assertEqual(proxy.start(4000, None), 0)
+            self.assertEqual(proxy.start(proxy.StartOptions(4000)), 0)
 
         self.assertEqual(reached, [sys.executable])
 
@@ -925,7 +953,7 @@ class ProxyTests(unittest.TestCase):
             patch.object(proxy, "_open_listener", side_effect=taken),
             patch.object(proxy.subprocess, "Popen") as run,
         ):
-            self.assertEqual(proxy.main(["start", "--port", "4000"]), 1)
+            self.assertEqual(proxy_cli.main(["start", "--port", "4000"]), 1)
 
         run.assert_not_called()
         self.assertIn("Cannot bind", self.stderr.getvalue())
@@ -971,12 +999,16 @@ class ProxyTests(unittest.TestCase):
             patch.object(paths, "POLICY", path),
             patch.object(proxy.subprocess, "Popen", side_effect=launch) as run,
         ):
-            self.assertEqual(proxy.start(4000, credentials), 0)
+            self.assertEqual(proxy.start(proxy.StartOptions(4000, credentials)), 0)
             args = run.call_args.args[0]
             self.assertFalse(Path(args[args.index("--config") + 1]).exists())
 
             providers = self.directory / "providers.json"
-            proxy.configure(providers, 4000, credentials)
+            proxy.configure(
+                proxy.ConfigureOptions(
+                    4000, providers_file=providers, credentials=credentials
+                )
+            )
 
             self.assertEqual(
                 [model["id"] for model in json.loads(providers.read_bytes())["models"]],
@@ -992,7 +1024,7 @@ class ProxyTests(unittest.TestCase):
                 with self.assertRaisesRegex(
                     ValueError, "Unexpected proxy models: luna"
                 ):
-                    proxy.check(4000, credentials=credentials)
+                    proxy.check(proxy.CheckOptions(4000, credentials))
 
         for note in (
             "older than 24 hours",
@@ -1149,7 +1181,7 @@ class ProxyTests(unittest.TestCase):
             )
             output = StringIO()
             with contextlib.redirect_stdout(output):
-                self.assertEqual(proxy.main(["status", "--port", "4100"]), 0)
+                self.assertEqual(proxy_cli.main(["status", "--port", "4100"]), 0)
 
         request = connect.return_value.request.call_args
         self.assertEqual(request.args[:2], ("GET", "/foundry/admission"))
@@ -1245,12 +1277,12 @@ class ProxyTests(unittest.TestCase):
 
         with patch.object(proxy.subprocess, "Popen", return_value=worker()) as run:
             with self.assertRaises(FileNotFoundError):
-                proxy.start(4000, None, path)
+                proxy.start(proxy.StartOptions(4000, None, path))
 
             run.assert_not_called()
 
             path.write_text(old_key)
-            proxy.start(4000, None, path)
+            proxy.start(proxy.StartOptions(4000, None, path))
 
             self.assertEqual(run.call_args.kwargs["env"]["LITELLM_MASTER_KEY"], old_key)
             self.assertFalse(self.key.exists())
@@ -1270,7 +1302,7 @@ class ProxyTests(unittest.TestCase):
             patch.object(proxy.subprocess, "Popen", return_value=process),
             self.assertRaises(SystemExit) as stopped,
         ):
-            proxy.start(4000, None)
+            proxy.start(proxy.StartOptions(4000))
 
         self.assertEqual(stopped.exception.code, 0)
         process.terminate.assert_called_once_with()
@@ -1292,7 +1324,7 @@ class ProxyTests(unittest.TestCase):
             patch.object(proxy, "stop_proxy") as stop,
             self.assertRaises(SystemExit),
         ):
-            proxy.launch(home, 0, None, [])
+            proxy.launch(proxy.LaunchOptions(home))
 
         stop.assert_called_once_with(spawn.return_value)
         self.assertEqual(list(home.iterdir()), [])

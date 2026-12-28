@@ -5,6 +5,7 @@ requires-python = ">=3.15.2,<3.16"
 dependencies = [
     "azure-core>=1.41,<2",
     "azure-identity>=1.27.1,<2",
+    "click>=8.5.1,<9",
     "litellm[proxy]==1.113.3",
     "msal>=1.39,<2",
     "prompt-toolkit>=3.0.52,<4",
@@ -14,8 +15,8 @@ dependencies = [
 
 [project.scripts]
 mintweir = "mintweir.cli:main"
-proxy = "mintweir.proxy:main"
-foundry = "mintweir.foundry:main"
+proxy = "mintweir.cli.proxy:main"
+foundry = "mintweir.cli.foundry:main"
 
 [build-system]
 requires = ["uv_build>=0.14.0,<0.15"]

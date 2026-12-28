@@ -1,10 +1,14 @@
 """The command line that users and scripts depend on."""
 
-import argparse
+import contextlib
+import io
 from typing import Any
 import unittest
 
-from mintweir import foundry, proxy
+import click
+
+from mintweir import cli
+from mintweir.cli.options import flag_names
 
 REQUIRED = object()
 
@@ -46,9 +50,9 @@ FLAGS: dict[str, dict[str, Any]] = {
     "quotas": STATE
     | {
         "--subscription": None,
-        "--region": None,
-        "--model": None,
-        "--deployment-type": None,
+        "--region": (),
+        "--model": (),
+        "--deployment-type": (),
         "--include-zero": False,
         "--json": False,
     },
@@ -81,21 +85,31 @@ FLAGS: dict[str, dict[str, Any]] = {
 }
 
 
+def declared_default(option: click.Parameter) -> Any:
+    if option.required:
+        return REQUIRED
+    if option.multiple:
+        return ()
+    default = option.to_info_dict()["default"]
+    return False if default is None and getattr(option, "is_flag", False) else default
+
+
 def declared_flags() -> dict[str, dict[str, Any]]:
-    """Read every command's flags from the parsers."""
-    declared = {}
-    for parser in (foundry.parser(), proxy._parser()):
-        for action in parser._actions:
-            if not isinstance(action, argparse._SubParsersAction):
-                continue
-            for name, command in action.choices.items():
-                declared[name] = {
-                    flag: REQUIRED if option.required else option.default
-                    for option in command._actions
-                    if option.dest != "help"
-                    for flag in option.option_strings
-                }
-    return declared
+    """Read every command's flags."""
+    return {
+        name: {
+            flag: declared_default(option)
+            for option in command.params
+            for flag in option.opts
+        }
+        for name, command in cli.commands.commands.items()
+    }
+
+
+def field_names(command: Any) -> set[str]:
+    """Return the fields of a command's option class, and of those nested in it."""
+    options_type = getattr(command, "options_type", None)
+    return set() if options_type is None else set(flag_names(options_type))
 
 
 class FlagTests(unittest.TestCase):
@@ -106,6 +120,33 @@ class FlagTests(unittest.TestCase):
         for command, flags in FLAGS.items():
             with self.subTest(command):
                 self.assertEqual(declared[command], flags)
+
+    def test_only_full_flag_names_are_accepted(self):
+        with contextlib.redirect_stderr(io.StringIO()) as errors:
+            self.assertEqual(cli.main(["target", "--sub", "x"]), 2)
+        self.assertIn("--sub", errors.getvalue())
+
+    def test_flags_that_exclude_each_other_are_usage_errors(self):
+        for argv in (
+            ["deploy", "--capacity", "10", "--max-quota"],
+            ["firewall", "--old-ip", "203.0.113.4", "--keep-existing"],
+        ):
+            with (
+                self.subTest(argv[0]),
+                contextlib.redirect_stderr(io.StringIO()) as errors,
+            ):
+                self.assertEqual(cli.main(argv), 2)
+                self.assertIn("cannot be combined", errors.getvalue())
+
+    def test_every_flag_reaches_its_field(self):
+        for name, command in cli.commands.commands.items():
+            callback = command.callback
+            assert callback is not None
+            names = {option.name for option in command.params if option.expose_value}
+            if name == "launch":
+                names.add("copilot_args")
+            with self.subTest(name):
+                self.assertEqual(names, field_names(callback))
 
 
 if __name__ == "__main__":

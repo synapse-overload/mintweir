@@ -13,6 +13,7 @@ The state file holds two things:
 
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
+from dataclasses import dataclass
 import hashlib
 import ipaddress
 import json
@@ -22,14 +23,51 @@ from typing import Any, Literal
 from uuid import uuid4
 
 from . import foundry_azure as foundry
-from . import private_files
-from .foundry_account import Target, account_path, deployment_path, read_account
+from . import paths, private_files
+from .foundry_account import (
+    AccountSelection,
+    Target,
+    account_path,
+    deployment_path,
+    read_account,
+    resolve_target,
+)
 
 # Version 1 records did not say who added a rule, so they never authorize removal.
 STATE_VERSIONS = (1, 2, 3)
 
 State = dict[str, Any]
 Rules = list[tuple[str, ipaddress.IPv4Network]]
+
+
+# --- The firewall command -----------------------------------------------------
+
+
+@dataclass(frozen=True)
+class FirewallOptions:
+    account: AccountSelection
+    public_ip: str | None
+    old_ip: str | None
+    keep_existing: bool
+
+    def __post_init__(self) -> None:
+        if self.old_ip is not None and self.keep_existing:
+            raise ValueError("--old-ip cannot be combined with --keep-existing.")
+
+
+def replace_rule(options: FirewallOptions) -> None:
+    """Point the managed firewall rule at a new public IP."""
+    target = resolve_target(options.account)
+    ip = update(
+        paths.state_root(),
+        target.subscription,
+        target.resource_group,
+        target.name,
+        public_ip=options.public_ip,
+        old_ip=options.old_ip,
+        keep_existing=options.keep_existing,
+    )
+    print(f"Confirmed firewall IP for {target}: {ip}")
 
 
 # --- Public operations --------------------------------------------------------

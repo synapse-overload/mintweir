@@ -13,7 +13,6 @@ from unittest import mock
 import yaml
 
 from mintweir import (
-    foundry,
     foundry_account,
     foundry_capacity,
     foundry_deploy,
@@ -26,6 +25,8 @@ from mintweir import (
 from mintweir import (
     foundry_azure as transport,
 )
+from mintweir.cli import foundry as foundry_cli
+from mintweir.foundry_azure import FoundryError
 
 SUB = "12345678-1234-1234-1234-123456789abc"
 OTHER_SUB = "01234567-1234-1234-1234-123456789abc"
@@ -183,7 +184,7 @@ class FoundryTests(unittest.TestCase):
         output = io.StringIO()
 
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
-            status = foundry.main(list(args))
+            status = foundry_cli.main(list(args))
 
         return status, output.getvalue()
 
@@ -216,7 +217,7 @@ class FoundryTests(unittest.TestCase):
             mock.patch.object(transport.time, "sleep") as sleep,
             contextlib.redirect_stdout(io.StringIO()),
         ):
-            result = foundry.main(
+            result = foundry_cli.main(
                 [
                     "deploy",
                     "--subscription",
@@ -316,7 +317,7 @@ class FoundryTests(unittest.TestCase):
             with (
                 self.subTest(found=len(found)),
                 mock.patch.object(transport, "request", return_value=page(*found)),
-                self.assertRaises(foundry.FoundryError),
+                self.assertRaises(FoundryError),
             ):
                 foundry_account.subscription_id("dev")
 
@@ -416,7 +417,7 @@ class FoundryTests(unittest.TestCase):
             contextlib.redirect_stdout(stdout),
             contextlib.redirect_stderr(stderr),
         ):
-            status = foundry.main(["render-config", *ACCOUNT])
+            status = foundry_cli.main(["render-config", *ACCOUNT])
 
         self.assertEqual(status, 0, stderr.getvalue())
         self.assertEqual(az.call_count, 2)
@@ -477,7 +478,7 @@ class FoundryTests(unittest.TestCase):
 
         # A failed sync leaves the last good snapshot in place.
         for failure in (
-            foundry.FoundryError("permission denied"),
+            FoundryError("permission denied"),
             {"unexpected": "shape"},
             page(deployment, deployment),
         ):
@@ -520,7 +521,7 @@ class FoundryTests(unittest.TestCase):
         ):
             for address in ("::1", "10.0.0.5", "192.168.1.4", "100.64.0.1"):
                 with self.subTest(address):
-                    result = foundry.main(
+                    result = foundry_cli.main(
                         ["deploy", "--subscription", SUB, "--public-ip", address]
                     )
                     self.assertEqual(result, 1)
@@ -752,7 +753,7 @@ class FoundryTests(unittest.TestCase):
         with mock.patch.object(
             transport,
             "request",
-            side_effect=[account(), KEYS, foundry.FoundryError("test-private-error")],
+            side_effect=[account(), KEYS, FoundryError("test-private-error")],
         ) as az:
             status, output = self.cli("rotate-key", "--slot", "key2", "--yes")
 
@@ -823,7 +824,7 @@ class FoundryTests(unittest.TestCase):
             self.assertIn(f"/subscriptions/{SUB}/", path)
 
             if "/locations/west/" in path:
-                raise foundry.FoundryError("failure")
+                raise FoundryError("failure")
 
             return page(*meters)
 
@@ -834,7 +835,7 @@ class FoundryTests(unittest.TestCase):
             contextlib.redirect_stdout(stdout),
             contextlib.redirect_stderr(stderr),
         ):
-            status = foundry.main(
+            status = foundry_cli.main(
                 [
                     "quotas",
                     "--subscription",
@@ -896,7 +897,7 @@ class FoundryTests(unittest.TestCase):
             ),
             contextlib.redirect_stdout(stdout),
         ):
-            status = foundry.main(
+            status = foundry_cli.main(
                 ["quotas", "--subscription", SUB, "--include-zero", "--json"]
             )
 
@@ -1088,7 +1089,7 @@ class DiagnosticsTests(unittest.TestCase):
             contextlib.redirect_stdout(output),
             contextlib.redirect_stderr(output),
         ):
-            status = foundry.main(flags)
+            status = foundry_cli.main(flags)
 
         self.assertIn("/deployments/foundry-", calls[-1][1])
         return status, output.getvalue()
@@ -1247,12 +1248,12 @@ class ProviderRegistrationTests(unittest.TestCase):
     def test_a_registration_that_fails_or_never_ends_is_an_error(self):
         missing = dict(self.MISSING)
 
-        with self.assertRaises(foundry.FoundryError):
+        with self.assertRaises(FoundryError):
             self.register(missing, transport.AzureError("no", status=403))
 
         with (
             mock.patch.object(foundry_deploy, "REGISTRATION_POLLS", 2),
-            self.assertRaisesRegex(foundry.FoundryError, "still registering"),
+            self.assertRaisesRegex(FoundryError, "still registering"),
         ):
             self.register(missing, None, missing, missing)
 
@@ -1267,7 +1268,7 @@ class PreflightDiagnosticsTests(unittest.TestCase):
     def failure(self, azure=None):
         with (
             mock.patch.object(transport, "request", side_effect=azure or self.azure),
-            self.assertRaises(foundry.FoundryError) as error,
+            self.assertRaises(FoundryError) as error,
         ):
             foundry_capacity.maximum_capacities(SUB, "francecentral")
         return str(error.exception)

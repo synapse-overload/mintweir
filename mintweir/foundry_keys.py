@@ -1,11 +1,12 @@
 """The target, credentials and rotate-key commands."""
 
-import argparse
 from contextlib import AbstractContextManager
+from dataclasses import dataclass
 import json
 from typing import Any
 
 from . import foundry_account, foundry_azure, settings
+from .foundry_account import AccountSelection
 from .foundry_azure import FoundryError
 from .private_files import atomic_write, exclusive_lock
 from .upstream_credentials import (
@@ -100,11 +101,23 @@ def publish_credentials(
         raise FoundryError("Could not publish local Foundry credentials.") from None
 
 
-def target_command(args: argparse.Namespace) -> None:
+@dataclass(frozen=True)
+class CredentialsOptions:
+    account: AccountSelection
+    slot: str | None = None
+
+
+@dataclass(frozen=True)
+class RotateKeyOptions:
+    account: AccountSelection
+    slot: str
+    yes: bool
+
+
+def target_command(account: AccountSelection) -> None:
     """Show the selected account, or select one when account flags are given."""
-    flags = (args.subscription, args.resource_group, args.name)
-    if any(value is not None for value in flags):
-        credentials(args)
+    if account != AccountSelection():
+        credentials(CredentialsOptions(account))
         return
 
     target = foundry_account.selected_target(foundry_account.read_json_credentials())
@@ -116,13 +129,10 @@ def target_command(args: argparse.Namespace) -> None:
     print(target)
 
 
-def credentials(args: argparse.Namespace) -> None:
+def credentials(options: CredentialsOptions) -> None:
     """Refresh the local upstream key without rotating it."""
     with credential_update():
-        # The target command shares this function and has no --slot.
-        refresh_target(
-            foundry_account.resolve_target(args), getattr(args, "slot", None)
-        )
+        refresh_target(foundry_account.resolve_target(options.account), options.slot)
 
 
 def refresh_target(target: foundry_account.Target, slot: str | None = None) -> None:
@@ -142,11 +152,11 @@ def refresh_target(target: foundry_account.Target, slot: str | None = None) -> N
     )
 
 
-def rotate_key(args: argparse.Namespace) -> None:
+def rotate_key(options: RotateKeyOptions) -> None:
     """Regenerate one Azure key, keeping the local file on a working key."""
     with credential_update():
         target, endpoint = foundry_account.account_details(
-            foundry_account.resolve_target(args)
+            foundry_account.resolve_target(options.account)
         )
         before = account_keys(target)
 
@@ -159,7 +169,7 @@ def rotate_key(args: argparse.Namespace) -> None:
                 "Run 'mintweir credentials' for the account before rotating."
             )
 
-        slot = args.slot
+        slot = options.slot
         standby = next(candidate for candidate in SLOTS if candidate != slot)
 
         impact = (
@@ -167,7 +177,7 @@ def rotate_key(args: argparse.Namespace) -> None:
             "including running proxies still using that slot. The other slot will "
             "not be rotated."
         )
-        if not args.yes:
+        if not options.yes:
             raise FoundryError(
                 f"{impact} Coordinate consumers first, then rerun with --yes."
             )

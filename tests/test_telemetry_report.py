@@ -7,8 +7,9 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from mintweir import paths, proxy
+from mintweir import paths
 from mintweir import telemetry_writer as writer
+from mintweir.cli import proxy as proxy_cli
 from mintweir.telemetry_replay import Request, simulate
 from mintweir.telemetry_report import Event, _budget, _summary, _timeline
 
@@ -95,7 +96,7 @@ class ReportTests(unittest.TestCase):
                 ["report", "--output", str(page), "--compare-runs"],
                 ["replay"],
             ):
-                self.assertEqual(proxy.main([*cmd, "--directory", str(root)]), 0)
+                self.assertEqual(proxy_cli.main([*cmd, "--directory", str(root)]), 0)
         self.assertIn("Skipped records/files: 1", output.getvalue())
         self.assertIn("alternative:", output.getvalue())
         html = page.read_text(encoding="utf-8")
@@ -192,7 +193,7 @@ class ReportTests(unittest.TestCase):
                 ["report", "--output", str(page)],
                 ["replay"],
             ):
-                self.assertEqual(proxy.main([*cmd, "--directory", str(root)]), 0)
+                self.assertEqual(proxy_cli.main([*cmd, "--directory", str(root)]), 0)
         shown = output.getvalue() + page.read_text(encoding="utf-8")
         self.assertIn("Results 1/2: refused=1", shown)
         self.assertNotIn("SECRET", shown)

@@ -1,6 +1,5 @@
 """Bundled files, and the directory that keys and other state are kept in."""
 
-import argparse
 import contextlib
 from io import StringIO
 import json
@@ -12,7 +11,9 @@ from typing import override
 import unittest
 from unittest.mock import patch
 
-from mintweir import foundry, paths, proxy
+from mintweir import paths, proxy
+from mintweir.cli import foundry as foundry_cli
+from mintweir.cli import proxy as proxy_cli
 
 
 class BundledFileTests(unittest.TestCase):
@@ -38,7 +39,7 @@ class InstalledCopyTests(unittest.TestCase):
         """An installed copy has its commands on PATH, but no uv project."""
         package = Path(paths.__file__).resolve().parent
 
-        for module in sorted(package.glob("*.py")):
+        for module in sorted(package.rglob("*.py")):
             with self.subTest(module.name):
                 self.assertNotIn("uv run", module.read_text(encoding="utf-8"))
 
@@ -149,23 +150,20 @@ class SettingsTests(unittest.TestCase):
         os.environ[paths.STATE_VARIABLE] = str(self.root / "variable")
         chosen = self.root / "flag"
 
-        paths.apply_arguments(argparse.Namespace(state_dir=chosen))
+        with patch.object(proxy, "start", return_value=0):
+            status = proxy_cli.main(
+                ["start", "--port", "4000", "--state-dir", f"{chosen}"]
+            )
 
+        self.assertEqual(status, 0)
         self.assertEqual(paths.state_root(), chosen)
         self.assertEqual(os.environ[paths.STATE_VARIABLE], str(chosen))
 
-    def test_every_command_accepts_a_state_directory(self):
-        for parser in (foundry.parser(), proxy._parser()):
-            for action in parser._actions:
-                if not isinstance(action, argparse._SubParsersAction):
-                    continue
-                for name, command in action.choices.items():
-                    with self.subTest(program=parser.prog, command=name):
-                        flags = command._option_string_actions
-                        self.assertIn("--state-dir", flags)
-
     def test_unusable_directories_are_usage_errors(self):
-        for program, command in ((foundry.main, "target"), (proxy.main, "check")):
+        for program, command in (
+            (foundry_cli.main, "target"),
+            (proxy_cli.main, "check"),
+        ):
             for variable in (paths.STATE_VARIABLE, paths.RUNTIME_VARIABLE):
                 with (
                     self.subTest(command=command, variable=variable),
@@ -179,13 +177,9 @@ class SettingsTests(unittest.TestCase):
                 self.assertIn("must not be empty", message)
 
     def usage_error(self, program, argv):
-        with (
-            contextlib.redirect_stderr(StringIO()) as output,
-            self.assertRaises(SystemExit) as stopped,
-        ):
-            program(argv)
+        with contextlib.redirect_stderr(StringIO()) as output:
+            self.assertEqual(program(argv), 2)
 
-        self.assertEqual(stopped.exception.code, 2)
         return output.getvalue()
 
     def test_runtime_directory_is_private_and_removed(self):

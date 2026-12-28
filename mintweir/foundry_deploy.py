@@ -1,6 +1,6 @@
 """The deploy command: preflight, then deploy the template built from main.bicep."""
 
-import argparse
+from dataclasses import dataclass
 import json
 import time
 from typing import Any
@@ -13,6 +13,7 @@ from . import (
     foundry_firewall,
     paths,
 )
+from .foundry_account import AccountSelection
 from .foundry_azure import FoundryError
 
 DEFAULT_LOCATION = "francecentral"
@@ -25,22 +26,24 @@ RESOURCE_PROVIDERS = ("Microsoft.CognitiveServices", "Microsoft.Network")
 REGISTRATION_POLLS = 120
 
 
-def capacity_value(value: str) -> int:
-    """Check a model deployment capacity given on the command line."""
-    try:
-        capacity = int(value)
-    except ValueError:
-        capacity = 0
+@dataclass(frozen=True)
+class DeployOptions:
+    account: AccountSelection
+    location: str
+    capacity: int | None
+    max_quota: bool
+    public_ip: str | None
+    allow_existing_account: bool
 
-    if not 1 <= capacity <= 1000:
-        raise argparse.ArgumentTypeError("must be an integer between 1 and 1000")
-    return capacity
+    def __post_init__(self) -> None:
+        if self.capacity is not None and self.max_quota:
+            raise ValueError("--capacity cannot be combined with --max-quota.")
 
 
-def deploy(args: argparse.Namespace) -> None:
+def deploy(options: DeployOptions) -> None:
     """Create the resource group if needed and deploy the template."""
-    target = foundry_account.resolve_target(args, allow_generate=True)
-    public_ip = foundry_azure.egress_ip(args.public_ip)
+    target = foundry_account.resolve_target(options.account, allow_generate=True)
+    public_ip = foundry_azure.egress_ip(options.public_ip)
 
     # Before the journal records a request, so that a mistake in the models file
     # does not leave a deployment behind that Azure never received.
@@ -57,7 +60,7 @@ def deploy(args: argparse.Namespace) -> None:
     with journal as begin_deployment:
         group_exists, account_exists = deployment_target_exists(target)
 
-        acknowledged = args.name and args.allow_existing_account
+        acknowledged = options.account.name and options.allow_existing_account
         if account_exists and not acknowledged:
             raise FoundryError(
                 f"Foundry account {target} already exists. To redeploy it, specify "
@@ -69,13 +72,13 @@ def deploy(args: argparse.Namespace) -> None:
         parameters = {
             "foundryName": target.name,
             "allowedPublicIp": public_ip,
-            "location": args.location,
-            "modelCapacity": args.capacity or 0,
+            "location": options.location,
+            "modelCapacity": options.capacity or 0,
         }
 
-        if args.max_quota:
+        if options.max_quota:
             capacities = foundry_capacity.maximum_capacities(
-                target.subscription, args.location
+                target.subscription, options.location
             )
             if account_exists:
                 require_new_model_aliases(target, capacities)
@@ -86,10 +89,10 @@ def deploy(args: argparse.Namespace) -> None:
             parameters["modelCapacities"] = capacities
 
         if not group_exists:
-            _create_resource_group(target, args.location)
+            _create_resource_group(target, options.location)
 
         _submit_deployment(
-            target, begin_deployment(), template, parameters, args.location
+            target, begin_deployment(), template, parameters, options.location
         )
 
     print(f"Deployed Foundry target: {target}\nPermitted public IP: {public_ip}")

@@ -17,7 +17,6 @@ from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 
 from mintweir import (
-    foundry,
     foundry_account,
     foundry_azure,
     foundry_deployments,
@@ -28,6 +27,9 @@ from mintweir import (
     proxy,
     settings,
 )
+from mintweir.cli import foundry as foundry_cli
+from mintweir.cli import proxy as proxy_cli
+from mintweir.foundry_azure import FoundryError
 
 SUB = "12345678-1234-1234-1234-123456789abc"
 OTHER_SUB = "01234567-1234-1234-1234-123456789abc"
@@ -144,7 +146,7 @@ class SetupTestCase(unittest.TestCase):
     def cli(self, *args):
         output = io.StringIO()
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
-            status = foundry.main(["setup", *args])
+            status = foundry_cli.main(["setup", *args])
         for key in KEYS.values():
             self.assertNotIn(key, output.getvalue())
         return status, output.getvalue()
@@ -221,7 +223,7 @@ class FlagTests(SetupTestCase):
 
     def test_a_firewall_failure_keeps_the_rest_and_says_what_to_run(self):
         with mock.patch.object(
-            foundry_firewall, "update", side_effect=foundry.FoundryError("refused")
+            foundry_firewall, "update", side_effect=FoundryError("refused")
         ):
             status, output = self.cli(*self.flags("update"))
 
@@ -241,11 +243,9 @@ class FlagTests(SetupTestCase):
         self.assert_nothing_saved()
 
         for port in ("0", "65536", "http"):
-            with (
-                self.assertRaises(SystemExit),
-                contextlib.redirect_stderr(io.StringIO()),
-            ):
-                foundry.main(["setup", "--port", port])
+            status, output = self.cli("--port", port)
+            self.assertEqual(status, 2)
+            self.assertIn("--port", output)
 
     def test_the_port_of_the_running_proxy_can_be_kept(self):
         settings.save(port=self.port)
@@ -261,20 +261,16 @@ class FlagTests(SetupTestCase):
         settings.save(port=self.port)
 
         with mock.patch.object(proxy, "start", return_value=0) as start:
-            self.assertEqual(proxy.main([]), 0)
-            self.assertEqual(start.call_args.args[0], self.port)
-            self.assertEqual(proxy.main(["start", "--port", "4999"]), 0)
-            self.assertEqual(start.call_args.args[0], 4999)
+            self.assertEqual(proxy_cli.main([]), 0)
+            self.assertEqual(start.call_args.args[0].port, self.port)
+            self.assertEqual(proxy_cli.main(["start", "--port", "4999"]), 0)
+            self.assertEqual(start.call_args.args[0].port, 4999)
 
             for text in ("not json", "[]", '{"port": "4000"}', '{"port": 0}'):
                 settings.settings_path().write_text(text, encoding="utf-8")
                 errors = io.StringIO()
-                with (
-                    self.subTest(text=text),
-                    contextlib.redirect_stderr(errors),
-                    self.assertRaises(SystemExit),
-                ):
-                    proxy.main([])
+                with self.subTest(text=text), contextlib.redirect_stderr(errors):
+                    self.assertEqual(proxy_cli.main([]), 2)
                 self.assertIn("mintweir setup", errors.getvalue())
 
         # Setup itself repairs the file.
@@ -489,7 +485,7 @@ class ScreenTests(SetupTestCase):
         self.assertIn("mintweir login --tenant", output)
 
     def test_an_unknown_public_address_skips_the_firewall(self):
-        refused = foundry.FoundryError("offline")
+        refused = FoundryError("offline")
 
         with mock.patch.object(foundry_azure, "egress_ip", side_effect=refused):
             status, output = self.press([PICK, PICK, self.type_port, ENTER])

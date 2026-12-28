@@ -1,6 +1,5 @@
 """The selected Foundry account: saved selection, command flags and Azure identity."""
 
-import argparse
 from dataclasses import dataclass
 from pathlib import Path
 import re
@@ -31,12 +30,19 @@ class Target:
         return f"{self.subscription}/{self.resource_group}/{self.name}"
 
 
+@dataclass(frozen=True)
+class AccountSelection:
+    """What a command's flags say about the account; None leaves it open."""
+
+    subscription: str | None = None
+    resource_group: str | None = None
+    name: str | None = None
+
+
 def name_value(value: str) -> str:
     """Check a Foundry account name."""
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}[a-z0-9]", value):
-        raise argparse.ArgumentTypeError(
-            "must be 2-64 lowercase letters, digits or interior hyphens"
-        )
+        raise ValueError("must be 2-64 lowercase letters, digits or interior hyphens")
     return value
 
 
@@ -78,17 +84,13 @@ def selected_target(data: dict[str, Any] | None) -> Target | None:
             target[field] for field in ("subscription", "resource_group", "name")
         )
         return Target(str(UUID(subscription)), group_value(group), name_value(name))
-    except (
-        KeyError,
-        ValueError,
-        TypeError,
-        AttributeError,
-        argparse.ArgumentTypeError,
-    ):
+    except KeyError, ValueError, TypeError, AttributeError:
         raise FoundryError("Invalid saved Foundry target.") from None
 
 
-def resolve_target(args: argparse.Namespace, *, allow_generate: bool = False) -> Target:
+def resolve_target(
+    account: AccountSelection, *, allow_generate: bool = False
+) -> Target:
     """Return a Target for account operations.
 
     Command-line flags override the saved selection. Identity is never inferred
@@ -96,16 +98,16 @@ def resolve_target(args: argparse.Namespace, *, allow_generate: bool = False) ->
     new account name but never silently reuses the selected one.
     """
     saved = selected_target(read_json_credentials())
-    subscription = _resolve_subscription(args.subscription, saved)
+    subscription = _resolve_subscription(account.subscription, saved)
 
     same_subscription = (
         saved is not None and subscription.casefold() == saved.subscription.casefold()
     )
     resource_group = _resolve_resource_group(
-        args.resource_group, saved, same_subscription=same_subscription
+        account.resource_group, saved, same_subscription=same_subscription
     )
 
-    name = args.name
+    name = account.name
     if name is None and saved:
         if allow_generate:
             raise FoundryError(
@@ -310,13 +312,7 @@ def account_details(
 
         properties = result["properties"]
         subdomain = name_value(properties["customSubDomainName"].lower())
-    except (
-        KeyError,
-        TypeError,
-        AttributeError,
-        ValueError,
-        argparse.ArgumentTypeError,
-    ):
+    except KeyError, TypeError, AttributeError, ValueError:
         raise FoundryError(
             "Azure did not return the expected account identity and custom subdomain."
         ) from None

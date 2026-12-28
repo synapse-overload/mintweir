@@ -10,7 +10,7 @@ The first of these that is configured is used:
 The proxy itself never uses any of them: it only holds the model key.
 """
 
-import argparse
+from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
@@ -58,7 +58,7 @@ class SignInRequired(FoundryError):
 def tenant_value(value: str) -> str:
     """Check a tenant ID or domain, which becomes part of the sign-in address."""
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}", value):
-        raise argparse.ArgumentTypeError("must be a tenant ID or domain name")
+        raise ValueError("must be a tenant ID or domain name")
     return value
 
 
@@ -210,13 +210,19 @@ def _service_principal_configured() -> bool:
 # --- Commands -----------------------------------------------------------------
 
 
-def login(args: argparse.Namespace) -> None:
+@dataclass(frozen=True)
+class LoginOptions:
+    method: str
+    tenant: str
+
+
+def login(options: LoginOptions) -> None:
     """Sign in to Azure and save the sign-in for later commands."""
-    if args.method == "managed-identity":
-        _save_login(args.method, args.tenant, "")
+    if options.method == "managed-identity":
+        _save_login(options.method, options.tenant, "")
         print("Saved: the account commands will use this machine's managed identity.")
     else:
-        user = SavedLogin(args.tenant, args.method).sign_in()
+        user = SavedLogin(options.tenant, options.method).sign_in()
         print(f"Signed in to Azure{f' as {user}' if user else ''}.")
 
     if _service_principal_configured():
@@ -226,7 +232,7 @@ def login(args: argparse.Namespace) -> None:
         )
 
 
-def logout(args: argparse.Namespace) -> None:
+def logout() -> None:
     """Forget the saved sign-in, including its refresh token."""
     path = login_path()
     _reject_links(path)

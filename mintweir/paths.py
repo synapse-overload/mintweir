@@ -3,7 +3,6 @@
 Every other module asks here, so that none of them assumes a source checkout.
 """
 
-import argparse
 from collections.abc import Mapping
 import os
 from pathlib import Path
@@ -111,52 +110,7 @@ def runtime_directory(prefix: str) -> TemporaryDirectory[str]:
     return TemporaryDirectory(prefix=prefix, dir=parent)
 
 
-# --- Command-line settings ----------------------------------------------------
-
-
-def _directory(value: str) -> Path:
-    """Read a directory flag, relative to where the command was started."""
-    if not value:
-        raise argparse.ArgumentTypeError("must not be empty")
-    return Path(value).expanduser().absolute()
-
-
-def command_help(parser: argparse.ArgumentParser) -> dict[str, str]:
-    """Return a parser's subcommands with their one-line descriptions."""
-    (commands,) = (
-        action
-        for action in parser._actions
-        if isinstance(action, argparse._SubParsersAction)
-    )
-    return {choice.dest: choice.help or "" for choice in commands._choices_actions}
-
-
-def add_state_argument(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument(
-        "--state-dir",
-        type=_directory,
-        metavar="DIR",
-        help=f"keep keys and other lasting files here (default: ${STATE_VARIABLE})",
-    )
-
-
-def add_runtime_argument(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument(
-        "--runtime-dir",
-        type=_directory,
-        metavar="DIR",
-        help=(
-            "keep files that are deleted on exit here "
-            f"(default: ${RUNTIME_VARIABLE}, or the system's temporary directory)"
-        ),
-    )
-
-
-def apply_arguments(args: argparse.Namespace) -> None:
-    """Let the flags override the variables, and check whichever is in force."""
-    settings = (("state_dir", STATE_VARIABLE), ("runtime_dir", RUNTIME_VARIABLE))
-    for argument, variable in settings:
-        directory = getattr(args, argument, None)
-        if directory is not None:
-            os.environ[variable] = str(directory)
+def check_configured() -> None:
+    """Raise ValueError if a variable names a directory that cannot be used."""
+    for variable in (STATE_VARIABLE, RUNTIME_VARIABLE):
         _configured(variable)

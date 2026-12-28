@@ -1,9 +1,9 @@
 """Configure Copilot or Codex, serve LiteLLM on loopback, or check its catalog."""
 
-import argparse
 import base64
 from collections.abc import Iterator, Set
 from contextlib import contextmanager, suppress
+from dataclasses import dataclass
 from http.client import HTTPConnection, HTTPException
 import json
 import os
@@ -23,7 +23,7 @@ from typing import Any
 
 import yaml
 
-from . import paths, settings, system_state, telemetry_replay, telemetry_report
+from . import paths, settings
 from .foundry_deployments import effective_config
 from .foundry_models import pinned_model
 from .foundry_proxy_server import LISTENER_VARIABLE, STATUS_PATH
@@ -42,6 +42,7 @@ from .upstream_credentials import (
 
 HOST = "127.0.0.1"
 PROVIDER = "litellm"
+CLIENTS = ("copilot", "codex")
 STARTUP_TIMEOUT_SECONDS = 60
 
 # The first descriptor that systemd passes to a service.
@@ -157,29 +158,33 @@ def base_url(port: int) -> str:
     return f"http://{HOST}:{port}/v1"
 
 
-def configure(
-    path: Path | None,
-    port: int,
-    credentials: Path | None = None,
-    *,
-    client: str = "copilot",
-    default_model: str | None = None,
-    existing_key: Path | None = None,
-) -> None:
-    key_path = _configured_key_path(existing_key)
+@dataclass(frozen=True)
+class ConfigureOptions:
+    """How a client reaches the proxy, and where that is written."""
 
-    if client == "codex":
-        if path is not None:
+    port: int
+    client: str = CLIENTS[0]
+    providers_file: Path | None = None
+    default_model: str | None = None
+    credentials: Path | None = None
+    existing_proxy_key: Path | None = None
+
+
+def configure(options: ConfigureOptions) -> None:
+    """Add the proxy's models to a client, keeping its other settings."""
+    if options.client == "codex":
+        if options.providers_file is not None:
             raise ValueError("--providers-file is only for Copilot.")
-    elif default_model is not None:
+    elif options.default_model is not None:
         raise ValueError("--default-model requires --client codex.")
-    else:
-        path = path or providers_path()
 
-    url, key, models = base_url(port), key_argv(key_path), catalog(credentials)
-    if path is None:  # Codex, which has no providers file.
-        configure_codex(url, key, models, default_model)
+    key = key_argv(_configured_key_path(options.existing_proxy_key))
+    url, models = base_url(options.port), catalog(options.credentials)
+
+    if options.client == "codex":
+        configure_codex(url, key, models, options.default_model)
     else:
+        path = options.providers_file or providers_path()
         _merge_providers(path, *provider_entries(url, key, models))
 
 
@@ -511,13 +516,21 @@ def _report_readiness(process: subprocess.Popen[bytes], port: int, token: str) -
             notification.sendto(b"READY=1", address)
 
 
-def start(port: int, credentials: Path | None, existing_key: Path | None = None) -> int:
-    """Run LiteLLM in the foreground and return its exit status."""
-    config, environment = prepare_proxy(credentials)
+@dataclass(frozen=True)
+class StartOptions:
+    port: int
+    credentials: Path | None = None
+    existing_proxy_key: Path | None = None
 
-    key_path = existing_key or default_key_path()
-    token = proxy_key(key_path, create=not existing_key)
+
+def start(options: StartOptions) -> int:
+    """Run LiteLLM in the foreground and return its exit status."""
+    config, environment = prepare_proxy(options.credentials)
+
+    key_path = options.existing_proxy_key or default_key_path()
+    token = proxy_key(key_path, create=not options.existing_proxy_key)
     _set_proxy_runtime(environment, token)
+    port = options.port
 
     with (
         _clean_exit_on_sigterm(),
@@ -600,40 +613,60 @@ def _get_json(port: int, token: str, path: str, *, timeout: float) -> Any:
         connection.close()
 
 
-def check(
-    port: int, existing_key: Path | None = None, credentials: Path | None = None
-) -> None:
-    expected = catalog(credentials).keys()
-    token = proxy_key(existing_key or default_key_path())
-    check_models(port, token, expected)
+@dataclass(frozen=True)
+class CheckOptions:
+    port: int
+    credentials: Path | None = None
+    existing_proxy_key: Path | None = None
+
+
+@dataclass(frozen=True)
+class StatusOptions:
+    port: int
+    existing_proxy_key: Path | None = None
+
+
+def check(options: CheckOptions) -> None:
+    """Read the running proxy's models, without running inference."""
+    expected = catalog(options.credentials).keys()
+    token = proxy_key(options.existing_proxy_key or default_key_path())
+    check_models(options.port, token, expected)
     print(f"Local proxy is ready: {', '.join(sorted(expected))}")
 
 
-def status(port: int, existing_key: Path | None = None) -> None:
+def status(options: StatusOptions) -> None:
     """Print the running proxy's per-deployment admission state as JSON."""
-    token = proxy_key(existing_key or default_key_path())
-    document = _get_json(port, token, STATUS_PATH, timeout=10)
+    token = proxy_key(options.existing_proxy_key or default_key_path())
+    document = _get_json(options.port, token, STATUS_PATH, timeout=10)
     print(json.dumps(document, indent=2))
 
 
 # --- Launching an isolated Copilot session ------------------------------------
 
 
-def launch(
-    home: Path, port: int, credentials: Path | None, copilot_args: list[str]
-) -> int:
+@dataclass(frozen=True)
+class LaunchOptions:
+    """``port`` 0 selects a free one; ``copilot_args`` go to Copilot unread."""
+
+    home: Path | None = None
+    port: int = 0
+    credentials: Path | None = None
+    copilot_args: tuple[str, ...] = ()
+
+
+def launch(options: LaunchOptions) -> int:
     """Run Copilot against a private proxy, using its own Copilot home.
 
     The proxy, its key and the provider file exist only for this session.
     Returns Copilot's exit status.
     """
     copilot = copilot_command()
-    home = _isolated_home(home)
+    home = _isolated_home(options.home or paths.state_root() / ".copilot-local")
 
     # Fail on bad credentials or a busy port before creating anything.
-    config, proxy_environment = prepare_proxy(credentials)
+    config, proxy_environment = prepare_proxy(options.credentials)
     models_by_alias = models_for(config)
-    port = launch_port(port)
+    port = launch_port(options.port)
 
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
     _reject_links(home)
@@ -662,7 +695,7 @@ def launch(
             print(f"LiteLLM ready at {HOST}:{port}; Copilot home: {home}", flush=True)
 
             result = subprocess.run(
-                [*copilot, *copilot_args],
+                [*copilot, *options.copilot_args],
                 env=_copilot_environment(home, providers_file),
                 check=False,
             )
@@ -815,166 +848,3 @@ def stop_proxy(process: subprocess.Popen[bytes]) -> None:
     except subprocess.TimeoutExpired:
         process.kill()
         process.wait()
-
-
-# --- Command line -------------------------------------------------------------
-
-
-def command_help(program: str) -> dict[str, str]:
-    """Return each command with its one-line description."""
-    return paths.command_help(_parser(program))
-
-
-def _parser(program: str = "proxy") -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog=program,
-        description=__doc__,
-        epilog="With no arguments, start the proxy on the default port.",
-    )
-    commands = parser.add_subparsers(dest="command", required=True)
-    telemetry_report.register(commands)
-    telemetry_replay.register(commands)
-
-    setup = commands.add_parser(
-        "configure", help="add models without changing login or defaults"
-    )
-    setup.add_argument("--client", choices=("copilot", "codex"), default="copilot")
-    setup.add_argument(
-        "--providers-file", type=Path, help="Copilot providers.json path"
-    )
-    setup.add_argument("--default-model", help="deployment alias for the Codex profile")
-
-    serve = commands.add_parser(
-        "start", help="run the authenticated proxy in the foreground"
-    )
-    probe = commands.add_parser(
-        "check", help="read /v1/models without running inference"
-    )
-    report = commands.add_parser(
-        "status", help="show each deployment's rate-limit budget and queue"
-    )
-
-    managed = commands.add_parser(
-        "launch",
-        help="start a private proxy and launch Copilot in an isolated home",
-        epilog="Pass Copilot arguments after --, e.g. -- --model litellm/astra.",
-    )
-    managed.add_argument(
-        "--home",
-        type=Path,
-        help="Copilot state directory (default: .copilot-local in the state directory)",
-    )
-    managed.add_argument(
-        "--port",
-        type=int,
-        default=0,
-        help="loopback port (default: automatically selected)",
-    )
-
-    # Options shared between commands. Their order here is their order in --help.
-    for command in (setup, serve, probe, managed):
-        command.add_argument(
-            "--credentials", type=Path, help="use this file instead of auto-discovery"
-        )
-    for command in (setup, serve, probe, report):
-        command.add_argument(
-            "--existing-proxy-key",
-            type=Path,
-            help="reuse a session's local proxy key file; never create or replace it",
-        )
-    for command in (setup, serve, probe, report):
-        command.add_argument(
-            "--port",
-            type=int,
-            help=(
-                "loopback port (default: the one saved by "
-                f"'mintweir setup', or {settings.DEFAULT_PORT})"
-            ),
-        )
-    for command in commands.choices.values():
-        paths.add_state_argument(command)
-    paths.add_runtime_argument(serve)
-
-    return parser
-
-
-def _warn_about_unsaved_port(port: int) -> None:
-    """Say that a client may still use the default port of an earlier version."""
-    print(
-        f"Warning: no port was saved, so this uses the default, {port}. Earlier "
-        "versions used 4000 or 55555. If you configured Copilot or Codex with "
-        "one of them, run 'mintweir configure' again for each.",
-        file=sys.stderr,
-    )
-
-
-def _explain(error: Exception, command: str) -> str:
-    """Describe an error, with the way to get access that a user lacks."""
-    if isinstance(error, PermissionError) and system_state.in_use():
-        return system_state.use_advice(command)
-    return str(error)
-
-
-def main(argv: list[str] | None = None, *, program: str = "proxy") -> int:
-    argv = list(sys.argv[1:] if argv is None else argv)
-
-    # Everything after "launch ... --" belongs to Copilot, not to this parser.
-    copilot_args: list[str] = []
-    if argv[:1] == ["launch"] and "--" in argv:
-        split = argv.index("--")
-        argv, copilot_args = argv[:split], argv[split + 1 :]
-
-    parser = _parser(program)
-    args = parser.parse_args(argv or ["start"])
-
-    port_unsaved = False
-    try:
-        paths.apply_arguments(args)
-        if getattr(args, "port", 0) is None:
-            args.port = settings.saved_port()
-            port_unsaved = not settings.has_port()
-    except (OSError, ValueError) as error:
-        parser.error(_explain(error, args.command))
-
-    lowest_port = 0 if args.command == "launch" else 1
-    if hasattr(args, "port") and not lowest_port <= args.port <= 65535:
-        parser.error("port must be between 1 and 65535 (0 selects a port for launch)")
-
-    if port_unsaved:
-        _warn_about_unsaved_port(args.port)
-
-    try:
-        if hasattr(args, "func"):
-            return int(args.func(args))
-        if args.command == "start":
-            return start(args.port, args.credentials, args.existing_proxy_key)
-        if args.command == "launch":
-            home = args.home or paths.state_root() / ".copilot-local"
-            return launch(home, args.port, args.credentials, copilot_args)
-
-        if args.command == "configure":
-            configure(
-                args.providers_file,
-                args.port,
-                args.credentials,
-                client=args.client,
-                default_model=args.default_model,
-                existing_key=args.existing_proxy_key,
-            )
-            if port_unsaved and not system_state.in_use():
-                # From now on a client depends on it, whatever the default is.
-                settings.save(port=args.port)
-        elif args.command == "status":
-            status(args.port, args.existing_proxy_key)
-        else:
-            check(args.port, args.existing_proxy_key, args.credentials)
-    except (OSError, ValueError, HTTPException, yaml.YAMLError) as error:
-        print(f"Error: {_explain(error, args.command)}", file=sys.stderr)
-        return 1
-    except KeyboardInterrupt:
-        return 130
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())
