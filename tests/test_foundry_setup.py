@@ -23,10 +23,13 @@ from mintweir.foundry import azure
 from mintweir.foundry import firewall as foundry_firewall
 from mintweir.foundry import login as foundry_login
 from mintweir.foundry.azure import FoundryError
-from mintweir.proxy import config as foundry_deployments
-from mintweir.proxy import run as proxy
+from mintweir.proxy import address
+from mintweir.proxy import config as proxy_config
+from mintweir.proxy import credentials as proxy_credentials
+from mintweir.proxy import run as proxy_run
 from mintweir.setup import command
 from mintweir.shared import paths, settings
+from mintweir.shared import snapshot as deployment_snapshot
 
 SUB = "12345678-1234-1234-1234-123456789abc"
 OTHER_SUB = "01234567-1234-1234-1234-123456789abc"
@@ -45,7 +48,7 @@ ACCEPT = ENTER + ENTER
 
 def free_port():
     with socket.socket() as server:
-        server.bind((proxy.HOST, 0))
+        server.bind((address.HOST, 0))
         return server.getsockname()[1]
 
 
@@ -154,16 +157,20 @@ class SetupTestCase(unittest.TestCase):
         self.assertEqual(saved["target"]["name"], name)
         self.assertEqual(saved["api_key"], KEYS["key1"])
         self.assertEqual(settings.saved_port(), self.port)
-        self.assertTrue(proxy.proxy_key(proxy.default_key_path()).startswith("sk-"))
+        self.assertTrue(
+            proxy_credentials.proxy_key(
+                proxy_credentials.default_key_path()
+            ).startswith("sk-")
+        )
 
         # Everything the proxy needs in order to start is there.
-        config, _ = proxy.prepare_proxy(None)
+        config, _ = proxy_config.prepare_proxy(None)
         self.assertEqual([r["model_name"] for r in config["model_list"]], ["astra"])
 
     def assert_nothing_saved(self):
         self.assertFalse(foundry_account.credentials_path().exists())
         self.assertFalse(settings.settings_path().exists())
-        self.assertFalse(proxy.default_key_path().exists())
+        self.assertFalse(proxy_credentials.default_key_path().exists())
         self.assertEqual(self.azure.writes, [])
 
 
@@ -227,7 +234,7 @@ class FlagTests(SetupTestCase):
 
     def test_a_busy_or_invalid_port_stops_before_anything_is_saved(self):
         with socket.socket() as other:
-            other.bind((proxy.HOST, self.port))
+            other.bind((address.HOST, self.port))
             other.listen()
             status, output = self.cli(*self.flags())
 
@@ -244,7 +251,7 @@ class FlagTests(SetupTestCase):
         settings.save(port=self.port)
 
         with socket.socket() as running:
-            running.bind((proxy.HOST, self.port))
+            running.bind((address.HOST, self.port))
             running.listen()
             status, output = self.cli(*self.flags())
 
@@ -253,7 +260,7 @@ class FlagTests(SetupTestCase):
     def test_the_commands_use_the_saved_port(self):
         settings.save(port=self.port)
 
-        with mock.patch.object(proxy, "start", return_value=0) as start:
+        with mock.patch.object(proxy_run, "start", return_value=0) as start:
             self.assertEqual(proxy_cli.main([]), 0)
             self.assertEqual(start.call_args.args[0].port, self.port)
             self.assertEqual(proxy_cli.main(["start", "--port", "4999"]), 0)
@@ -271,7 +278,7 @@ class FlagTests(SetupTestCase):
         self.assertEqual(settings.saved_port(), self.port)
 
     def test_a_damaged_proxy_key_is_reported(self):
-        path = proxy.default_key_path()
+        path = proxy_credentials.default_key_path()
         path.parent.mkdir(parents=True)
         path.write_text("broken", encoding="ascii")
 
@@ -297,7 +304,7 @@ class OfflineTests(SetupTestCase):
             "limits": {"tpm": 1000},
         }
         document = {
-            "schema": foundry_deployments.SNAPSHOT_SCHEMA,
+            "schema": deployment_snapshot.SNAPSHOT_SCHEMA,
             "endpoint": ENDPOINT,
             "account": "elsewhere",
             "synced_at": datetime.now(UTC).isoformat(),
@@ -316,7 +323,7 @@ class OfflineTests(SetupTestCase):
     def assert_offline_configured(self):
         saved = self.credentials()
         self.assertEqual(saved, {"endpoint": ENDPOINT, "api_key": KEYS["key1"]})
-        config, _ = proxy.prepare_proxy(None)
+        config, _ = proxy_config.prepare_proxy(None)
         self.assertEqual([r["model_name"] for r in config["model_list"]], ["astra"])
         self.assertEqual(self.azure.sent, [])
 

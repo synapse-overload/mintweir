@@ -8,9 +8,8 @@ from pathlib import Path
 from typing import NamedTuple
 
 from mintweir.proxy.server.budget import Charge, DeploymentBudget
+from mintweir.proxy.telemetry.report import Event, _load, _number, _percentiles
 from mintweir.shared import paths
-
-from .report import Event, _load, _number, _percentiles
 
 # What a record says about its tokens, in the order of the last fields of Request.
 _TOKEN_FIELDS = (

@@ -9,12 +9,7 @@ import click
 from click.core import ParameterSource
 import yaml
 
-from mintweir.proxy import run as proxy
-from mintweir.proxy.telemetry import replay as telemetry_replay
-from mintweir.proxy.telemetry import report as telemetry_report
-from mintweir.shared import settings, system_state
-
-from .options import (
+from mintweir.cli.options import (
     FILE,
     Command,
     CommandGroup,
@@ -26,6 +21,13 @@ from .options import (
     takes,
     together,
 )
+from mintweir.proxy import check as proxy_check
+from mintweir.proxy import launch as proxy_launch
+from mintweir.proxy import run as proxy_run
+from mintweir.proxy.clients import configure as clients
+from mintweir.proxy.telemetry import replay as telemetry_replay
+from mintweir.proxy.telemetry import report as telemetry_report
+from mintweir.shared import settings, system_state
 
 
 def _explain(error: Exception, command: str | None) -> str:
@@ -203,21 +205,21 @@ def replay(options: telemetry_replay.ReplayOptions) -> None:
 @commands.command("configure")
 @click.option(
     "--client",
-    type=click.Choice(proxy.CLIENTS),
-    default=proxy.CLIENTS[0],
+    type=click.Choice(clients.CLIENTS),
+    default=clients.CLIENTS[0],
     show_default=True,
 )
 @click.option("--providers-file", type=FILE, help="Copilot providers.json path.")
 @click.option("--default-model", help="Deployment alias for the Codex profile.")
 @credentials_flag
 @connection_flags
-@takes(proxy.ConfigureOptions)
-def configure(options: proxy.ConfigureOptions) -> None:
+@takes(clients.ConfigureOptions)
+def configure(options: clients.ConfigureOptions) -> None:
     """Add models without changing login or defaults."""
     source = click.get_current_context().get_parameter_source("port")
     unsaved = source is ParameterSource.DEFAULT and not settings.has_port()
 
-    proxy.configure(options)
+    clients.configure(options)
 
     if unsaved and not system_state.in_use():
         # From now on a client depends on it, whatever the default is.
@@ -228,27 +230,27 @@ def configure(options: proxy.ConfigureOptions) -> None:
 @credentials_flag
 @connection_flags
 @runtime_flag
-@takes(proxy.StartOptions)
-def start(options: proxy.StartOptions) -> int:
+@takes(proxy_run.StartOptions)
+def start(options: proxy_run.StartOptions) -> int:
     """Run the authenticated proxy in the foreground."""
-    return proxy.start(options)
+    return proxy_run.start(options)
 
 
 @commands.command("check")
 @credentials_flag
 @connection_flags
-@takes(proxy.CheckOptions)
-def check(options: proxy.CheckOptions) -> None:
+@takes(proxy_check.CheckOptions)
+def check(options: proxy_check.CheckOptions) -> None:
     """Read /v1/models without running inference."""
-    proxy.check(options)
+    proxy_check.check(options)
 
 
 @commands.command("status")
 @connection_flags
-@takes(proxy.StatusOptions)
-def status(options: proxy.StatusOptions) -> None:
+@takes(proxy_check.StatusOptions)
+def status(options: proxy_check.StatusOptions) -> None:
     """Show each deployment's rate-limit budget and queue."""
-    proxy.status(options)
+    proxy_check.status(options)
 
 
 class LaunchCommand(ProxyCommand):
@@ -281,7 +283,7 @@ class LaunchCommand(ProxyCommand):
 )
 @credentials_flag
 @state_flag
-@takes(proxy.LaunchOptions)
-def launch(options: proxy.LaunchOptions) -> int:
+@takes(proxy_launch.LaunchOptions)
+def launch(options: proxy_launch.LaunchOptions) -> int:
     """Start a private proxy and launch Copilot in an isolated home."""
-    return proxy.launch(options)
+    return proxy_launch.launch(options)

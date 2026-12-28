@@ -115,8 +115,8 @@ async def probe(root, measure):
     from litellm.proxy import proxy_server as server
     from litellm.responses import streaming_iterator
 
-    from mintweir.proxy import run
-    from mintweir.proxy.config import effective_config, save_snapshot
+    from mintweir.proxy import config as proxy_config
+    from mintweir.proxy.config import effective_config
     from mintweir.proxy.server import (
         backoff,
         client_routes,
@@ -125,6 +125,7 @@ async def probe(root, measure):
     )
     from mintweir.proxy.server import main as foundry_proxy_server
     from mintweir.shared import paths
+    from mintweir.shared.snapshot import save_snapshot
     from tests.test_foundry_routes import LoopbackAzure, rate_limits
 
     upstream = LoopbackAzure()
@@ -160,7 +161,7 @@ async def probe(root, measure):
         )
         config, _ = effective_config(paths.POLICY, root, endpoint)
         os.environ.update(
-            CONFIG_FILE_PATH=str(run.write_config(root, config)),
+            CONFIG_FILE_PATH=str(proxy_config.write_config(root, config)),
             FOUNDRY_BASE_URL=upstream.url,
             AZURE_API_KEY="test-only",
         )

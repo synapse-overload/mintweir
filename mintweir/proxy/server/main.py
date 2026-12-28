@@ -12,7 +12,7 @@ import socket
 import sys
 from typing import TYPE_CHECKING
 
-from .client_routes import STATUS_PATH
+from mintweir.proxy.server.client_routes import STATUS_PATH
 
 if TYPE_CHECKING:
     import click
@@ -92,7 +92,7 @@ def install_status_route() -> None:
     from litellm.proxy import proxy_server
     from litellm.proxy.auth.user_api_key_auth import user_api_key_auth
 
-    from .backoff import admission_status
+    from mintweir.proxy.server.backoff import admission_status
 
     app = proxy_server.app
     app.add_api_route(
@@ -161,8 +161,8 @@ def main() -> None:
     from litellm.proxy.proxy_cli import run_server
     from litellm.responses import streaming_iterator
 
-    from . import client_routes, redirects, websockets
-    from .backoff import handler, with_backoff, with_estimate_mark
+    from mintweir.proxy.server import client_routes, redirects, websockets
+    from mintweir.proxy.server.backoff import handler, with_backoff, with_estimate_mark
 
     try:
         check_single_worker(run_server, sys.argv[1:])

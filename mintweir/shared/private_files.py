@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 
-from . import system_state
+from mintweir.shared import system_state
 
 
 def _reject_links(path: Path) -> None:

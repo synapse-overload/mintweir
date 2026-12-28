@@ -13,7 +13,7 @@ import shlex
 from typing import Any
 from urllib.parse import urlsplit
 
-from .private_files import _reject_links
+from mintweir.shared.private_files import _reject_links
 
 BASE_VAR = "AZURE_OPENAI_BASE_URL"
 KEY_VAR = "AZURE_OPENAI_API_KEY"

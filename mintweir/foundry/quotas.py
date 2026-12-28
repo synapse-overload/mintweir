@@ -5,8 +5,8 @@ import json
 import sys
 from typing import Any
 
-from . import account, azure, capacity
-from .azure import FoundryError
+from mintweir.foundry import account, azure, capacity
+from mintweir.foundry.azure import FoundryError
 
 # A meter's label names its unit; the first phrase found wins.
 QUOTA_UNITS = (

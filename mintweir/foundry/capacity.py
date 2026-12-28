@@ -3,11 +3,9 @@
 from math import floor, isfinite
 from typing import Any
 
-from mintweir.shared.models import pinned_models
-
-from . import azure
-from .azure import AzureError, FoundryError
-from .diagnostics import (
+from mintweir.foundry import azure
+from mintweir.foundry.azure import AzureError, FoundryError
+from mintweir.foundry.diagnostics import (
     Finding,
     Problem,
     Reason,
@@ -15,6 +13,7 @@ from .diagnostics import (
     findings,
     recovery_steps,
 )
+from mintweir.shared.models import pinned_models
 
 SKU = "GlobalStandard"
 FORMAT = "OpenAI"

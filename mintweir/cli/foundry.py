@@ -1,23 +1,12 @@
 """The commands that set up this machine and manage the Azure account."""
 
+import sys
 from typing import ClassVar, override
 
 import click
+import yaml
 
-from mintweir.foundry import deploy as foundry_deploy
-from mintweir.foundry import firewall as foundry_firewall
-from mintweir.foundry import (
-    keys,
-    sync,
-)
-from mintweir.foundry import login as foundry_login
-from mintweir.foundry import quotas as foundry_quotas
-from mintweir.foundry.account import AccountSelection
-from mintweir.foundry.azure import FoundryError
-from mintweir.setup import command
-from mintweir.shared import system_state
-
-from .options import (
+from mintweir.cli.options import (
     FILE,
     Command,
     CommandGroup,
@@ -27,6 +16,17 @@ from .options import (
     state_flag,
     takes,
 )
+from mintweir.foundry import deploy as foundry_deploy
+from mintweir.foundry import firewall as foundry_firewall
+from mintweir.foundry import keys, sync
+from mintweir.foundry import login as foundry_login
+from mintweir.foundry import quotas as foundry_quotas
+from mintweir.foundry.account import AccountSelection
+from mintweir.foundry.azure import FoundryError
+from mintweir.proxy.config import effective_config
+from mintweir.setup import command
+from mintweir.setup.plan import SetupOptions
+from mintweir.shared import paths, system_state
 
 
 class FoundryCommand(Command):
@@ -83,8 +83,8 @@ def main(argv: list[str] | None = None) -> int:
     type=FILE,
     help="Deployment snapshot synced on another machine (without a sign-in).",
 )
-@takes(command.SetupOptions)
-def setup(options: command.SetupOptions) -> None:
+@takes(SetupOptions)
+def setup(options: SetupOptions) -> None:
     """Configure the proxy on this machine, step by step or by flags.
 
     To set up without an Azure sign-in, give --endpoint, --key-file, --snapshot
@@ -245,4 +245,17 @@ def sync_deployments(account: AccountSelection) -> None:
 @takes(AccountSelection)
 def render_config(account: AccountSelection) -> None:
     """Sync an Azure account and print key-free LiteLLM YAML."""
-    sync.render_config(account)
+
+    def report(message: str) -> None:
+        # Keep stdout clean for the YAML.
+        print(message, file=sys.stderr)
+
+    endpoint = sync.sync_deployments(account, report=report)
+    try:
+        config, notes = effective_config(paths.POLICY, paths.state_root(), endpoint)
+    except ValueError as error:
+        raise FoundryError(str(error)) from None
+
+    for note in notes:
+        report(f"Warning: {note}")
+    print(yaml.safe_dump(config, sort_keys=False), end="")

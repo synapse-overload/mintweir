@@ -12,6 +12,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from types import SimpleNamespace
 from typing import override
 import unittest
@@ -19,11 +20,16 @@ from unittest import mock
 
 from mintweir import cli
 from mintweir.foundry.azure import FoundryError
-from mintweir.proxy import config
-from mintweir.proxy import run as proxy
+from mintweir.proxy import address
+from mintweir.proxy import check as proxy_check
+from mintweir.proxy import config as proxy_config
+from mintweir.proxy import process as proxy_process
+from mintweir.proxy import run as proxy_run
 from mintweir.proxy import service as system_service
-from mintweir.setup import command as foundry_setup
+from mintweir.setup import apply as setup_apply
+from mintweir.setup.plan import check_port
 from mintweir.shared import paths, private_files, settings, system_state
+from mintweir.shared import snapshot as deployment_snapshot
 
 PACKAGING = Path(__file__).resolve().parents[1] / "packaging" / "systemd"
 ENDPOINT = "https://my-foundry.openai.azure.com/openai/v1"
@@ -96,11 +102,11 @@ class UserTests(SystemStateTestCase):
         refused = PermissionError("no")
 
         with (
-            mock.patch.object(proxy, "azure_credentials", side_effect=refused),
-            mock.patch.object(proxy, "effective_config") as effective,
+            mock.patch.object(proxy_config, "azure_credentials", side_effect=refused),
+            mock.patch.object(proxy_config, "effective_config") as effective,
         ):
             effective.return_value = ({"model_list": []}, [])
-            self.assertEqual(proxy.catalog(), {})
+            self.assertEqual(proxy_config.catalog(), {})
 
         self.assertEqual(effective.call_args.args[2], ENDPOINT)
 
@@ -111,11 +117,11 @@ class UserTests(SystemStateTestCase):
     def test_a_refusal_says_which_access_is_missing(self):
         refused = PermissionError("no")
 
-        with mock.patch.object(proxy, "check", side_effect=refused):
+        with mock.patch.object(proxy_check, "check", side_effect=refused):
             self.assertIn("usermod -aG mintweir-users", self.errors("check"))
         with mock.patch.object(settings, "saved_port", side_effect=refused):
             self.assertIn("usermod -aG mintweir-users", self.errors("check"))
-        with mock.patch.object(proxy, "start", side_effect=refused):
+        with mock.patch.object(proxy_run, "start", side_effect=refused):
             self.assertIn("sudo systemctl start", self.errors("start"))
 
     @unittest.skipIf(sys.platform == "win32", "POSIX accounts")
@@ -195,7 +201,7 @@ class ServiceTests(ServiceTestCase):
     def report(self, port=4000):
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
-            foundry_setup._report(port)
+            setup_apply._report(port)
         return output.getvalue()
 
     def test_setup_has_systemd_hold_the_port_before_the_service_starts(self):
@@ -276,15 +282,15 @@ class ServiceTests(ServiceTestCase):
             settings.save(port=port)
 
             with self.assertRaisesRegex(FoundryError, "not available"):
-                foundry_setup.check_port(port)
+                check_port(port)
 
             for unit in (self.SOCKET, self.SERVICE):
                 self.systemd.active = {unit}
-                foundry_setup.check_port(port)
+                check_port(port)
 
             settings.save(port=port - 1)
             with self.assertRaisesRegex(FoundryError, "not available"):
-                foundry_setup.check_port(port)
+                check_port(port)
 
 
 class UpgradeTests(ServiceTestCase):
@@ -366,10 +372,10 @@ if sys.platform != "win32":
             attempts = [TimeoutError(), ValueError("HTTP 503"), {"deployments": {}}]
 
             with (
-                mock.patch.object(proxy, "_get_json", side_effect=attempts) as get,
-                mock.patch.object(proxy.time, "sleep") as sleep,
+                mock.patch.object(proxy_run, "get_json", side_effect=attempts) as get,
+                mock.patch.object(time, "sleep") as sleep,
             ):
-                proxy._report_readiness(running, 4000, "sk-test")
+                proxy_run._report_readiness(running, 4000, "sk-test")
 
             self.assertEqual(sleep.call_count, 2)
             self.assertEqual(get.call_args.args[:2], (4000, "sk-test"))
@@ -378,7 +384,7 @@ if sys.platform != "win32":
         def test_a_proxy_that_ends_first_is_never_ready(self):
             ended = mock.Mock(poll=mock.Mock(return_value=1))
 
-            proxy._report_readiness(ended, 4000, "sk-test")
+            proxy_run._report_readiness(ended, 4000, "sk-test")
 
             self.systemd.setblocking(False)
             with self.assertRaises(BlockingIOError):
@@ -388,7 +394,7 @@ if sys.platform != "win32":
             names = ("LISTEN_PID", "LISTEN_FDS", "LISTEN_FDNAMES")
             environment = dict(os.environ) | dict.fromkeys(names, "1")
 
-            proxy._set_proxy_runtime(environment, "sk-test")
+            proxy_process.set_proxy_runtime(environment, "sk-test")
 
             self.assertFalse(environment.keys() & {"NOTIFY_SOCKET", *names})
 
@@ -400,44 +406,44 @@ if sys.platform != "win32":
             with socket.socket() as thief:
                 thief.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 with self.assertRaises(OSError):
-                    thief.bind((proxy.HOST, port))
+                    thief.bind((address.HOST, port))
 
         def test_the_port_is_taken_before_the_server_exists(self):
-            port = proxy.launch_port(0)
+            port = address.launch_port(0)
 
-            with proxy._own_port(port) as listener:
+            with proxy_process.own_port(port) as listener:
                 assert listener is not None
                 self.assert_taken(port)
-                self.assertEqual(listener.getsockname(), (proxy.HOST, port))
+                self.assertEqual(listener.getsockname(), (address.HOST, port))
 
         def test_a_port_in_use_is_refused(self):
-            with socket.create_server((proxy.HOST, 0)) as other:
+            with socket.create_server((address.HOST, 0)) as other:
                 port = other.getsockname()[1]
                 with (
                     self.assertRaisesRegex(ValueError, "Cannot bind"),
-                    proxy._own_port(port),
+                    proxy_process.own_port(port),
                 ):
                     self.fail("The port belongs to another program.")
 
         def test_a_port_is_free_again_as_soon_as_its_program_stops(self):
-            with socket.create_server((proxy.HOST, 0)) as stopped:
+            with socket.create_server((address.HOST, 0)) as stopped:
                 port = stopped.getsockname()[1]
-                client = socket.create_connection((proxy.HOST, port))
+                client = socket.create_connection((address.HOST, port))
                 served, _ = stopped.accept()
                 # The side that closes first keeps the address for a minute.
                 served.close()
                 client.close()
 
-            self.assertEqual(proxy.launch_port(port), port)
-            with proxy._own_port(port):
+            self.assertEqual(address.launch_port(port), port)
+            with proxy_process.own_port(port):
                 self.assert_taken(port)
 
         def systemd_socket(self, **variables):
             """Pass a socket as systemd does; returns its port."""
-            opened = self.enterContext(socket.create_server((proxy.HOST, 0)))
+            opened = self.enterContext(socket.create_server((address.HOST, 0)))
             descriptor = os.dup(opened.fileno())
             self.enterContext(
-                mock.patch.object(proxy, "SYSTEMD_DESCRIPTOR", descriptor)
+                mock.patch.object(proxy_process, "SYSTEMD_DESCRIPTOR", descriptor)
             )
             given = {"LISTEN_PID": str(os.getpid()), "LISTEN_FDS": "1"} | variables
             self.enterContext(mock.patch.dict(os.environ, given))
@@ -446,24 +452,24 @@ if sys.platform != "win32":
         def test_the_socket_of_systemd_is_used(self):
             descriptor, port = self.systemd_socket()
 
-            with proxy._own_port(port) as listener:
+            with proxy_process.own_port(port) as listener:
                 assert listener is not None
                 self.assertEqual(listener.fileno(), descriptor)
-                self.assertEqual(proxy._descriptors(listener), (descriptor,))
+                self.assertEqual(proxy_process.descriptors(listener), (descriptor,))
 
         def test_a_socket_on_another_port_is_refused(self):
             _, port = self.systemd_socket()
 
             with (
                 self.assertRaisesRegex(ValueError, "mintweir setup"),
-                proxy._own_port(port + 1),
+                proxy_process.own_port(port + 1),
             ):
                 self.fail("Clients would use the configured port.")
 
         def test_sockets_meant_for_others_are_not_used(self):
             descriptor, port = self.systemd_socket(LISTEN_PID="1")
             self.addCleanup(os.close, descriptor)
-            self.assertIsNone(proxy._systemd_listener(port))
+            self.assertIsNone(proxy_process._systemd_listener(port))
 
             with (
                 mock.patch.dict(
@@ -471,7 +477,7 @@ if sys.platform != "win32":
                 ),
                 self.assertRaisesRegex(ValueError, "one socket"),
             ):
-                proxy._systemd_listener(port)
+                proxy_process._systemd_listener(port)
 
 
 class CommandTests(unittest.TestCase):
@@ -550,9 +556,9 @@ class PackagedFileTests(unittest.TestCase):
         units.read_string(self.text("socket"))
 
         self.assertEqual(
-            units["Socket"]["ListenStream"], f"{proxy.HOST}:{settings.DEFAULT_PORT}"
+            units["Socket"]["ListenStream"], f"{address.HOST}:{settings.DEFAULT_PORT}"
         )
-        self.assertEqual(system_service.HOST, proxy.HOST)
+        self.assertEqual(system_service.HOST, address.HOST)
         self.assertEqual(service["Unit"]["Requires"], system_service.SOCKET)
         self.assertEqual(service["Install"]["Also"], system_service.SOCKET)
         # Otherwise systemd would give up the port after a few failures.
@@ -592,7 +598,7 @@ class PackagedFileTests(unittest.TestCase):
         (python,) = re.findall(r'(?m)^PYTHON = "(.+)"$', build)
         self.assertIn(f'requires-python = ">={python},', project)
         self.assertIn('exclude-dependencies = ["litellm-enterprise"', project)
-        self.assertIn(f'{{"schema": {config.SNAPSHOT_SCHEMA},', install)
+        self.assertIn(f'{{"schema": {deployment_snapshot.SNAPSHOT_SCHEMA},', install)
 
     def test_a_release_of_the_proxy_alone_keeps_the_runtime(self):
         path = PACKAGING.parent / "build.py"

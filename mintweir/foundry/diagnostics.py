@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import override
 
-from .azure import AzureError, ErrorEntry, FoundryError
+from mintweir.foundry.azure import AzureError, ErrorEntry, FoundryError
 
 
 class Reason(Enum):

@@ -9,8 +9,8 @@ from typing import override
 
 import click
 
-from . import foundry, proxy
-from .options import CommandGroup, run
+from mintweir.cli import foundry, proxy
+from mintweir.cli.options import CommandGroup, run
 
 PROGRAM = "mintweir"
 

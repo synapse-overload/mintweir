@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 import sys
 
-from . import paths
+from mintweir.shared import paths
 
 STATE = Path("/var/lib/mintweir")
 SERVICE = "mintweir.service"

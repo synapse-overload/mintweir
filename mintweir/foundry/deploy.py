@@ -5,17 +5,12 @@ import json
 import time
 from typing import Any
 
+from mintweir.foundry import account as foundry_account
+from mintweir.foundry import azure, diagnostics, firewall
+from mintweir.foundry import capacity as foundry_capacity
+from mintweir.foundry.account import AccountSelection
+from mintweir.foundry.azure import FoundryError
 from mintweir.shared import paths
-
-from . import account as foundry_account
-from . import (
-    azure,
-    diagnostics,
-    firewall,
-)
-from . import capacity as foundry_capacity
-from .account import AccountSelection
-from .azure import FoundryError
 
 DEFAULT_LOCATION = "francecentral"
 

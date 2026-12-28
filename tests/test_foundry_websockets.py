@@ -19,7 +19,8 @@ import websockets
 from websockets.asyncio import client as websocket_client
 from websockets.exceptions import InvalidStatus
 
-from mintweir.proxy import run
+from mintweir.proxy import process as proxy_process
+from mintweir.proxy.address import launch_port
 from mintweir.proxy.server import websockets as foundry_websockets
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -201,7 +202,7 @@ class ProxyServer:
         )
         config = Path(folder, "config.json")
         config.write_text(json.dumps(document), encoding="utf-8")
-        port = run.launch_port(0)
+        port = launch_port(0)
 
         # Settings of the person running the tests must not reach the server.
         kept = ("PATH", "SYSTEMROOT", "TEMP", "TMP", "LANG")
@@ -222,17 +223,17 @@ class ProxyServer:
             if every_route
             else ("-m", "mintweir.proxy.server.main")
         )
-        with run._own_port(port) as listener:
+        with proxy_process.own_port(port) as listener:
             server = subprocess.Popen(
                 [
                     *(sys.executable, *program, "--config", str(config)),
                     *("--host", "127.0.0.1", "--port", str(port)),
                 ],
                 cwd=folder,
-                env=environment | run._listener_variable(listener),
+                env=environment | proxy_process.listener_variable(listener),
                 stdout=self.log,
                 stderr=subprocess.STDOUT,
-                pass_fds=run._descriptors(listener),
+                pass_fds=proxy_process.descriptors(listener),
             )
         self.test.addCleanup(server.wait)
         self.test.addCleanup(server.kill)

@@ -8,8 +8,8 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from urllib.parse import quote, urlencode, urlsplit
 import urllib.request
 
-from . import login
-from .login import ENDPOINT, FoundryError
+from mintweir.foundry import login
+from mintweir.foundry.login import ENDPOINT, FoundryError
 
 if TYPE_CHECKING:
     from azure.core.pipeline import Pipeline

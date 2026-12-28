@@ -8,11 +8,10 @@ import string
 from typing import Any, override
 from uuid import UUID
 
+from mintweir.foundry import azure
+from mintweir.foundry.azure import FoundryError
 from mintweir.shared import paths
 from mintweir.shared.upstream_credentials import SAVED_FILE, saved_credentials
-
-from . import azure
-from .azure import FoundryError
 
 DEFAULT_GROUP = "rg-litellm-foundry"
 GENERATED_NAME_PREFIX = "litellm-foundry-"

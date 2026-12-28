@@ -22,10 +22,8 @@ import re
 from typing import Any, Literal
 from uuid import uuid4
 
-from mintweir.shared import paths, private_files
-
-from . import azure as foundry
-from .account import (
+from mintweir.foundry import azure as foundry
+from mintweir.foundry.account import (
     AccountSelection,
     Target,
     account_path,
@@ -33,6 +31,7 @@ from .account import (
     read_account,
     resolve_target,
 )
+from mintweir.shared import paths, private_files
 
 # Version 1 records did not say who added a rule, so they never authorize removal.
 STATE_VERSIONS = (1, 2, 3)

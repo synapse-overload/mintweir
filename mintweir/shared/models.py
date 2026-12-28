@@ -8,7 +8,7 @@ anywhere else would have to repeat the names, and could miss them unnoticed.
 import json
 from typing import Any
 
-from . import paths
+from mintweir.shared import paths
 
 
 def pinned_models() -> list[dict[str, Any]]:

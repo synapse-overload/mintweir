@@ -8,8 +8,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-from . import paths
-from .private_files import _reject_links, atomic_write
+from mintweir.shared import paths
+from mintweir.shared.private_files import _reject_links, atomic_write
 
 # The highest port that no system hands out by itself: Linux gives programs that
 # ask for any port one from 32768 up, and Windows and macOS from 49152 up. One of

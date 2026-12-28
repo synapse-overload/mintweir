@@ -5,6 +5,10 @@ from dataclasses import dataclass
 import json
 from typing import Any
 
+from mintweir.foundry import account as foundry_account
+from mintweir.foundry import azure
+from mintweir.foundry.account import AccountSelection
+from mintweir.foundry.azure import FoundryError
 from mintweir.shared import settings
 from mintweir.shared.private_files import atomic_write, exclusive_lock
 from mintweir.shared.upstream_credentials import (
@@ -13,11 +17,6 @@ from mintweir.shared.upstream_credentials import (
     saved_credentials,
     valid_key,
 )
-
-from . import account as foundry_account
-from . import azure
-from .account import AccountSelection
-from .azure import FoundryError
 
 # The two interchangeable keys every Azure account has.
 SLOTS = ("key1", "key2")

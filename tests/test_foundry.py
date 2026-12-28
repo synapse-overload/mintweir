@@ -15,15 +15,11 @@ import yaml
 from mintweir.cli import foundry as foundry_cli
 from mintweir.foundry import account as foundry_account
 from mintweir.foundry import azure as transport
-from mintweir.foundry import (
-    capacity,
-    keys,
-    quotas,
-)
+from mintweir.foundry import capacity, keys, quotas
 from mintweir.foundry import deploy as foundry_deploy
 from mintweir.foundry.azure import FoundryError
-from mintweir.proxy import config
 from mintweir.shared import paths, private_files
+from mintweir.shared.snapshot import snapshot_path
 
 SUB = "12345678-1234-1234-1234-123456789abc"
 OTHER_SUB = "01234567-1234-1234-1234-123456789abc"
@@ -465,7 +461,7 @@ class FoundryTests(unittest.TestCase):
         self.assertIn("extra: test-model", output)
         self.assertNotIn(KEYS["key1"], output)
 
-        path = config.snapshot_path(self.root, endpoint)
+        path = snapshot_path(self.root, endpoint)
         snapshot = path.read_bytes()
         rows = json.loads(snapshot)["deployments"]
 

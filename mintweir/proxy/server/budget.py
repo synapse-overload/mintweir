@@ -14,7 +14,7 @@ from itertools import accumulate
 import math
 from typing import Any, Literal
 
-from .ratelimit import RateLimitHeaders
+from mintweir.proxy.server.ratelimit import RateLimitHeaders
 
 # Azure's TPM and RPM limits are per minute. A sliding window of this length
 # that stays within a limit also stays within it in every fixed minute.

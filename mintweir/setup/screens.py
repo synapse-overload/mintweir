@@ -13,16 +13,12 @@ from prompt_toolkit.shortcuts import input_dialog, radiolist_dialog, yes_no_dial
 from prompt_toolkit.validation import ValidationError, Validator
 
 from mintweir.foundry import account as foundry_account
-from mintweir.foundry import (
-    azure,
-    login,
-)
+from mintweir.foundry import azure, login
 from mintweir.foundry import firewall as foundry_firewall
 from mintweir.foundry.account import AccountSelection, Target
 from mintweir.foundry.azure import FoundryError
+from mintweir.setup.plan import Plan, SetupOptions, check_port, port_value
 from mintweir.shared import settings
-
-from .command import Plan, SetupOptions, check_port, port_value
 
 TITLE = "Foundry proxy setup"
 

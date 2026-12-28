@@ -8,8 +8,7 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from mintweir.proxy.server.estimate import get_field
-
-from . import writer
+from mintweir.proxy.telemetry import writer
 
 if TYPE_CHECKING:
     from mintweir.proxy.server.admission import Deployment, Reservation
