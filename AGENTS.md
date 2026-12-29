@@ -41,8 +41,9 @@ one that it should not know.
 | `login.py` | Azure sign-in: saved, service principal or Azure CLI; the `login` and `logout` commands |
 | `account.py` | selected account and Azure identity, shared by the commands |
 | `deploy.py`, `keys.py`, `quotas.py`, `sync.py` | one command group each |
+| `catalog.py` | the `models` command: what can be deployed now, in each region |
 | `firewall.py` | the `firewall` command: IP rule replacement and the deployment journal |
-| `capacity.py`, `diagnostics.py` | capacity preflight; reasons and recovery steps for deploy and preflight failures |
+| `capacity.py`, `diagnostics.py` | what a model can use of quota and capacity, for `deploy --max-quota` and `models`; reasons and recovery steps for deploy and preflight failures |
 
 ### `mintweir/proxy/`
 
@@ -76,7 +77,7 @@ one that it should not know.
 | `system_state.py` | who may read each file of a system-wide installation |
 | `upstream_credentials.py` | which files hold the upstream credentials and what makes them usable |
 | `snapshot.py` | the snapshot of an account's deployments, which `sync-deployments` writes and the proxy reads |
-| `models.py` | reads the pinned models and what each can do |
+| `models.py` | the only reader of the model lists, the user's own and the built-in one; what each model can do |
 
 ## Commands
 

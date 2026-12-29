@@ -99,18 +99,76 @@ unique.
 
 To include models, add one of these to `deploy`:
 
-- `--max-quota` deploys the four pinned `GlobalStandard` model versions in
-  [`foundry-models.json`](mintweir/data/foundry-models.json) at their largest
-  possible capacity. Before any Azure write it checks the versions, unallocated
-  subscription quota, regional capacity and SKU constraints. If a model cannot be
-  deployed or an alias already exists, it stops rather than skipping or resizing it.
-- `--capacity N` uses a fixed capacity.
+- `--max-quota` deploys the models of the [model list](#choose-which-models-to-deploy) as
+  `GlobalStandard`, each at its largest possible capacity. Before any Azure write it checks the
+  versions, unallocated subscription quota, regional capacity and SKU constraints. It skips a model
+  that the region does not offer or that has no free quota or capacity, and says why. It stops if no
+  model is left, if Azure's data is missing or inconsistent, or if an alias of the list already
+  exists in the account.
+- `--capacity N` deploys every model of the list at a fixed capacity.
 
 Azure can still reject a deployment if availability changes after the check, and ARM
 deployments are not atomic. An account-only deployment leaves existing models in place.
 
 Once the account has a healthy Azure OpenAI deployment with Responses API support,
 [set up the machine](#set-up-a-machine).
+
+### Choose which models to deploy
+
+`deploy` uses a [built-in list](mintweir/data/foundry-models.json) of models until you create your
+own. To use other models:
+
+1. See what can be deployed now. Without `--region`, this checks every region, which takes about a
+   minute. Without a [selected account](#optional-azure-operations), also pass `--subscription SUB`.
+
+   ```sh
+   sudo mintweir models --region francecentral
+   ```
+
+   It lists the `GlobalStandard` models that support the Responses API and have free quota and
+   regional capacity. `FreeQuota` and `MaxCapacity` are in the units of `--capacity`. Versions of a
+   model can share one quota.
+
+2. Copy the built-in list, then edit the copy. You can add, change and remove models.
+
+   ```sh
+   sudo cp /usr/lib/mintweir/lib/python3*/site-packages/mintweir/data/foundry-models.json /var/lib/mintweir/.local/
+   sudo nano /var/lib/mintweir/.local/foundry-models.json
+   ```
+
+3. [Deploy](#bootstrap-a-fresh-subscription) with `--max-quota` or `--capacity N`. The command
+   prints which list it uses, and stops before it contacts Azure if the list has a mistake.
+
+For example, this list deploys two models:
+
+```json
+[
+  {
+    "alias": "luna", "name": "gpt-6-luna", "version": "2026-09-22",
+    "max_prompt_tokens": 922000, "max_output_tokens": 128000,
+    "reasoning_efforts": ["none", "low", "medium", "high", "xhigh", "max"]
+  },
+  {"alias": "mini", "name": "gpt-5.4-mini", "version": "2026-03-17"}
+]
+```
+
+| Field | Meaning |
+| --- | --- |
+| `alias` | Your name for the deployment, and the model's name in the clients: `litellm/luna`. Each must be unique. |
+| `name`, `version` | The model, exactly as `mintweir models` shows it. |
+| `max_prompt_tokens`, `max_output_tokens`, `reasoning_efforts` | Optional: what `configure` tells Copilot about the model. Give all three or none. Without them, `configure` uses the values of the built-in list, if the model is in it. |
+
+- Your list replaces the built-in one, and an upgrade keeps it. Delete the file to return to the
+  built-in list.
+- The file holds no secrets. Members of `mintweir-users` must be able to read it, because
+  `configure` does.
+- Removing a model from the list does not delete its deployment.
+- To add models to an existing account with `--max-quota`, list only the new ones, and pass
+  `--allow-existing-account`. This also [replaces the account's firewall rules](#operations).
+
+**You can also deploy in the Azure portal,** without a list. Then
+[sync the deployments](#sync-deployments-from-azure). Any Azure OpenAI model with Responses API
+support works.
 
 ## Set up a machine
 
@@ -317,10 +375,10 @@ rejected it.
   file and the [deployment snapshot](#sync-deployments-from-azure).
 - Unsupported request parameters are not dropped: Responses API parameters such as reasoning
   effort go to Azure, which can reject the request if the deployment does not support one.
-- For the models pinned in [`foundry-models.json`](mintweir/data/foundry-models.json),
-  the generated Copilot entries advertise its values for vision, tool calls, thinking, token
-  limits and reasoning effort levels. Other model IDs get Copilot's own defaults rather than
-  guesses. Rerunning `configure` adds the values to entries that lack them.
+- For models whose token limits and reasoning effort levels are in your
+  [model list](#choose-which-models-to-deploy) or the built-in one, the generated Copilot entries
+  advertise these values, vision, tool calls and thinking. Other model IDs get Copilot's own
+  defaults rather than guesses. Rerunning `configure` adds the values to entries that lack them.
 
 **Optional per-launch provider file:** `configure --providers-file PATH` writes to another
 file. Set `COPILOT_PROVIDERS_CONFIG` to its absolute path only for the Copilot process that
@@ -384,8 +442,9 @@ and run `az login` as root.
 | Allow this machine too, next to the rules of others | `sudo mintweir firewall --keep-existing` |
 | Read deployment models, versions, and rate limits into the local proxy snapshot | `sudo mintweir sync-deployments` |
 | Report unallocated quota (not remaining TPM this minute) | `sudo mintweir quotas --region francecentral --deployment-type GlobalStandard --json` |
+| List the models that can be [deployed now](#choose-which-models-to-deploy) | `sudo mintweir models --region francecentral` |
 | **Deploy an account without models** | `sudo mintweir deploy --subscription SUB --resource-group RG --name ACCOUNT --location francecentral` |
-| **Deploy an account and four models at their largest preflighted capacity** | `sudo mintweir deploy --subscription SUB --resource-group RG --name ACCOUNT --location francecentral --max-quota` |
+| **Deploy an account and the models of the [list](#choose-which-models-to-deploy) at their largest capacity** | `sudo mintweir deploy --subscription SUB --resource-group RG --name ACCOUNT --location francecentral --max-quota` |
 | Export key-free LiteLLM YAML from the current Azure deployments | `sudo mintweir render-config` |
 
 **Quotas:** omit `--region` for discovery, or repeat `--region` or `--model` to filter. Without
@@ -444,7 +503,7 @@ failures print a general message.
 | Reason | Codes | What to do |
 | --- | --- | --- |
 | Quota exhausted | `InsufficientQuota`, `QuotaExceeded` | Free quota by lowering other deployments, or request an increase in the Azure AI Foundry portal under **Management center > Quota** for the subscription and region. `sudo mintweir quotas --deployment-type GlobalStandard` shows what is unallocated. |
-| Model or capacity not available here | `SkuNotAvailable`, `DeploymentModelNotSupported`; preflight: version not listed, or no regional capacity | Deploy in another region with `--location`, or choose another model or version in [`foundry-models.json`](mintweir/data/foundry-models.json). |
+| Model or capacity not available here | `SkuNotAvailable`, `DeploymentModelNotSupported`; preflight: version not listed or retired, or no regional capacity | Deploy in another region with `--location`, or [list another model or version](#choose-which-models-to-deploy). |
 | Capacity not allowed | `InvalidResourceProperties` when its message names a capacity; preflight: no valid size fits | Use a capacity within the model's minimum, maximum and step. `--max-quota` picks the largest valid one; with `--capacity N`, N must satisfy those limits. |
 | Azure data missing or inconsistent | preflight only | Check that the [Azure sign-in](#sign-in-to-azure) has access to the subscription and that the region name is right, then rerun. |
 
@@ -499,7 +558,8 @@ command, including `configure`, must use the same state directory, which the var
 easy. Keep it on storage that survives a restart. The runtime directory can be a `tmpfs`.
 
 The packages keep the state in `/var/lib/mintweir`, shared by the service and everyone who
-uses it: keys are in `.secrets`, and snapshots, firewall journals and telemetry are in `.local`.
+uses it: keys are in `.secrets`; the model list, snapshots, firewall journals and telemetry are in
+`.local`.
 [Running from the source code](docs/run-from-source.md) uses the same two directories in the
 checkout. A copy installed from the Python wheel keeps them under:
 
