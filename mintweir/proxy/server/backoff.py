@@ -237,8 +237,10 @@ class TokenizerCrashed(Exception):
 def load_o200k() -> TokenCounter | None:
     """The ``o200k_base`` token counter LiteLLM bundles, or None if unavailable.
 
-    Importing LiteLLM points tiktoken's cache at the bundled vocabulary, so
-    this works offline. A failure falls back to byte estimates.
+    LiteLLM's ``default_encoding`` points tiktoken's cache at the bundled
+    vocabulary, but LiteLLM imports it only when it first counts tokens. Without
+    it, tiktoken downloads the vocabulary with no time limit, so a stalled
+    connection would block the start. A failure falls back to byte estimates.
 
     tiktoken is written in Rust, and a text it cannot handle, such as a million
     spaces in a row, makes it panic. That arrives as a ``BaseException``, which
@@ -246,6 +248,8 @@ def load_o200k() -> TokenCounter | None:
     instead and its callers need only expect an ``Exception``.
     """
     try:
+        # Imported for its side effect, and before the encoding is loaded.
+        from litellm.litellm_core_utils import default_encoding  # noqa: F401
         import tiktoken
 
         encoding = tiktoken.get_encoding("o200k_base")
