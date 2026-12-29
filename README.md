@@ -3,6 +3,28 @@
 **Azure AI Foundry models in GitHub Copilot CLI and Codex CLI, with a queue in front of their rate
 limits.**
 
+```mermaid
+%%{init: {"flowchart": {"rankSpacing": 28, "wrappingWidth": 260}}}%%
+flowchart TB
+    clients["Copilot CLI and Codex CLI"]
+    subgraph mintweir["MintWeir"]
+        direction LR
+        queue["<b>Queue</b><br/>one per deployment"]
+        admission["<b>Admission control</b><br/>fits the rate limit?"]
+        queue --> admission
+        admission -.->|not yet| queue
+    end
+    azure["Azure AI Foundry"]
+
+    clients --> mintweir
+    mintweir -->|when it fits| azure
+    azure -.->|"429: wait, then retry"| mintweir
+
+    classDef ours stroke:#2a9d8f,stroke-width:3px
+    class queue,admission ours
+    style mintweir fill:transparent,stroke:#2a9d8f
+```
+
 Use one Copilot login and one `/model` picker. GitHub-hosted models use your
 Copilot plan; routes such as `litellm/astra` and `litellm/terra` use your Azure
 deployments through an authenticated loopback proxy. A synced proxy only serves
