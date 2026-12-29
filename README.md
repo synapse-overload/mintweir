@@ -17,8 +17,8 @@ flowchart TB
     azure["Azure AI Foundry"]
 
     clients --> mintweir
-    mintweir -->|when it fits| azure
     azure -.->|"429: wait, then retry"| mintweir
+    mintweir -->|yes| azure
 
     classDef ours stroke:#2a9d8f,stroke-width:3px
     class queue,admission ours
