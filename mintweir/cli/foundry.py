@@ -131,14 +131,14 @@ def logout() -> None:
 @click.option(
     "--capacity",
     type=click.IntRange(1, 1000),
-    help="Deploy all four models at a fixed capacity.",
+    help="Deploy every model of the list at a fixed capacity.",
 )
 @click.option(
     "--max-quota",
     is_flag=True,
     help=(
-        "Deploy all four models at their largest preflighted capacity "
-        "(default: no models)."
+        "Deploy the models of the list at their largest preflighted capacity, "
+        "skipping any that is unavailable (default: no models)."
     ),
 )
 @click.option("--public-ip", help="Public IPv4 (otherwise discovered via ipify.org).")
@@ -152,7 +152,11 @@ def logout() -> None:
 )
 @takes(foundry_deploy.DeployOptions)
 def deploy(options: foundry_deploy.DeployOptions) -> None:
-    """Create a resource group and deploy the account template."""
+    """Create a resource group and deploy the account template.
+
+    The list of models is the built-in one, unless your own exists at
+    .local/foundry-models.json in the state directory.
+    """
     foundry_deploy.deploy(options)
 
 

@@ -8,7 +8,7 @@ import shlex
 from typing import Any
 
 from mintweir.proxy.address import HOST
-from mintweir.shared.models import pinned_model
+from mintweir.shared.models import model_limits
 from mintweir.shared.private_files import atomic_write
 
 PROVIDER = "litellm"
@@ -27,23 +27,23 @@ def providers_path() -> Path:
 
 
 def _capability_fields(model: str) -> dict[str, Any]:
-    """What Copilot should know about a model this project deploys.
+    """What Copilot should know about a model of the user's or the built-in list.
 
     Any other model is left to Copilot's own defaults rather than guessed.
     """
-    pinned = pinned_model(model)
-    if pinned is None or "reasoning_efforts" not in pinned:
+    limits = model_limits(model)
+    if limits is None:
         return {}
 
     supports = {
         "vision": True,
         "toolCalls": True,
         "thinking": True,
-        "reasoning_effort": pinned["reasoning_efforts"],
+        "reasoning_effort": limits["reasoning_efforts"],
     }
     values = (
-        pinned["max_prompt_tokens"],
-        pinned["max_output_tokens"],
+        limits["max_prompt_tokens"],
+        limits["max_output_tokens"],
         {"supports": supports},
     )
     return dict(zip(CAPABILITY_FIELDS, values, strict=True))

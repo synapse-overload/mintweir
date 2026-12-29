@@ -117,7 +117,15 @@ class MaxQuotaAzure:
         }
 
         self.catalog.append(
-            {"kind": "AIServices", "model": {**identity, "skus": [sku]}}
+            {
+                "kind": "AIServices",
+                "model": {
+                    **identity,
+                    "capabilities": {"responses": "true"},
+                    "lifecycleStatus": "GenerallyAvailable",
+                    "skus": [sku],
+                },
+            }
         )
         self.meters.append(
             meter(usage_name, "Tokens per minute (thousands)", limit=150, used=72)
@@ -146,6 +154,11 @@ class MaxQuotaAzure:
                 return SUCCEEDED
             case _:
                 raise AssertionError(f"Unexpected request: {method} {path}")
+
+    def regional_capacity(self, index, available):
+        """Change what Azure has left of one model."""
+        name = list(self._regional)[index]
+        self._regional[name] = self._regional[name][0], available
 
     def _capacity_page(self, model_name):
         identity, available = self._regional[model_name]
@@ -274,29 +287,54 @@ class FoundryTests(unittest.TestCase):
         models = json.loads(paths.MODELS.read_bytes())
         self.assertEqual(template["variables"][foundry_deploy.MODELS_VARIABLE], models)
 
-    def test_an_edited_model_list_is_deployed_without_compiling(self):
-        edited = self.root / "foundry-models.json"
-        edited.write_text('[{"alias": "mine"}]', encoding="utf-8")
+    def write_models(self, content):
+        """Save the user's own model list."""
+        path = paths.user_models()
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+        return path
 
-        with mock.patch.object(paths, "MODELS", edited):
-            template = foundry_deploy.deployment_template()
+    def deploy(self, *flags, replies=(MISSING, None, ACCEPTED, SUCCEEDED)):
+        flags = ("deploy", *ACCOUNT, "--public-ip", "8.8.8.8", *flags)
 
+        with mock.patch.object(transport, "request", side_effect=replies) as azure:
+            status, output = self.cli(*flags)
+        return status, output, azure
+
+    def test_the_users_list_replaces_the_built_in_one_until_it_is_deleted(self):
+        mine = [{"alias": "mine", "name": "gpt-test", "version": "2026-01-01"}]
+        path = self.write_models(json.dumps(mine))
+
+        status, output, azure = self.deploy("--capacity", "5")
+
+        self.assertEqual(status, 0, output)
+        self.assertIn(f"Model list (your own): {path}", output)
+        variables = submitted(azure)["template"]["variables"]
+        self.assertEqual(variables[foundry_deploy.MODELS_VARIABLE], mine)
+
+        path.unlink()
+        status, output, azure = self.deploy("--capacity", "5")
+
+        self.assertEqual(status, 0, output)
+        self.assertIn(f"Model list (built-in): {paths.MODELS}", output)
+        variables = submitted(azure)["template"]["variables"]
         self.assertEqual(
-            template["variables"][foundry_deploy.MODELS_VARIABLE], [{"alias": "mine"}]
+            variables[foundry_deploy.MODELS_VARIABLE],
+            json.loads(paths.MODELS.read_bytes()),
         )
 
-    def test_a_broken_model_list_stops_before_anything_is_recorded(self):
-        broken = self.root / "foundry-models.json"
-        broken.write_text("[{", encoding="utf-8")
+    def test_a_deploy_without_models_does_not_mention_a_list(self):
+        _, output, _ = self.deploy()
 
-        with (
-            mock.patch.object(paths, "MODELS", broken),
-            mock.patch.object(transport, "request") as azure,
-        ):
-            status, output = self.cli("deploy", *ACCOUNT, "--public-ip", "8.8.8.8")
+        self.assertNotIn("Model list", output)
+
+    def test_a_broken_model_list_stops_before_anything_is_recorded(self):
+        path = self.write_models("[{")
+
+        status, output, azure = self.deploy()
 
         self.assertEqual(status, 1)
-        self.assertIn("is not valid JSON", output)
+        self.assertIn(f"{path} is not valid JSON", output)
         azure.assert_not_called()
         self.assertFalse((self.root / ".local" / "foundry-firewall").exists())
 
@@ -348,44 +386,42 @@ class FoundryTests(unittest.TestCase):
                 {"luna": 70, "astra": 50, "sol": 60, "terra": 78},
             )
 
+            self.assertNotIn("Skipping", output)
+
             # Remove one model from the catalog and exhaust another's quota.
             azure.catalog.pop()
             azure.meters[1]["currentValue"] = 150
+
+            status, output = self.cli("deploy", *flags)
+
+            self.assertEqual(status, 0, output)
+            self.assertEqual(azure.submitted_capacities, {"luna": 70, "sol": 60})
+            self.assertRegex(output, r"Skipping astra \(.*\): no unallocated quota")
+            self.assertRegex(output, r"Skipping terra \(.*\): this version is not")
+
+            # Without any model left, nothing is written to Azure.
+            azure.catalog.clear()
             az.reset_mock()
 
             status, output = self.cli("deploy", *flags)
 
             self.assertEqual(status, 1, output)
-            self.assertIn("astra", output)
-            self.assertIn("terra", output)
-
-            # Preflight failed, so nothing was written to Azure.
+            self.assertIn("No resources were changed", output)
             self.assertNotIn("PUT", [method for method, _ in sent(az)])
 
     def test_max_quota_does_not_resize_existing_aliases(self):
-        with (
-            mock.patch.object(
-                capacity,
-                "maximum_capacities",
-                return_value={"astra": 10},
-            ),
-            mock.patch.object(
-                transport,
-                "request",
-                side_effect=[FOUND, account(), page({"name": "ASTRA"})],
-            ) as az,
-        ):
-            status, output = self.cli(
-                "deploy",
-                *ACCOUNT,
-                "--public-ip",
-                "8.8.8.8",
-                "--max-quota",
-                "--allow-existing-account",
-            )
+        # Azure treats names that differ only in case as the same.
+        self.write_models('[{"alias": "Astra", "name": "gpt-x", "version": "1"}]')
+
+        status, output, az = self.deploy(
+            "--max-quota",
+            "--allow-existing-account",
+            replies=[FOUND, account(), page({"name": "ASTRA"})],
+        )
 
         self.assertEqual(status, 1, output)
-        self.assertIn("will not resize", output)
+        self.assertIn("will not resize existing aliases: Astra", output)
+        self.assertIn(str(paths.user_models()), output)
         self.assertEqual(az.call_count, 3)
 
     def test_render_config_exports_yaml_from_explicit_account_without_keys(self):
@@ -1252,24 +1288,41 @@ class ProviderRegistrationTests(unittest.TestCase):
 
 
 class PreflightDiagnosticsTests(unittest.TestCase):
-    """--max-quota failures, using the MaxQuotaAzure fake from this module."""
+    """--max-quota checks, using the MaxQuotaAzure fake from this module."""
 
     @override
     def setUp(self):
-        self.azure = MaxQuotaAzure(json.loads(paths.MODELS.read_bytes()))
+        self.models = json.loads(paths.MODELS.read_bytes())
+        self.azure = MaxQuotaAzure(self.models)
 
-    def failure(self, azure=None):
-        with (
-            mock.patch.object(transport, "request", side_effect=azure or self.azure),
-            self.assertRaises(FoundryError) as error,
-        ):
-            capacity.maximum_capacities(SUB, "francecentral")
+    def preflight(self, azure=None, *, only=None):
+        """Check all models, or only the one with the alias ``only``."""
+        models = [model for model in self.models if only in (None, model["alias"])]
+        with mock.patch.object(transport, "request", side_effect=azure or self.azure):
+            return capacity.maximum_capacities(SUB, "francecentral", models)
+
+    def failure(self, azure=None, *, only=None):
+        with self.assertRaises(FoundryError) as error:
+            self.preflight(azure, only=only)
         return str(error.exception)
+
+    def assert_skipped(self, alias, reason):
+        """Only this model is left out, and it alone would be a failure."""
+        preflight = self.preflight()
+
+        (skipped,) = preflight.skipped
+        self.assertIn(alias, skipped)
+        self.assertIn(reason, skipped)
+        self.assertEqual(
+            preflight.capacities.keys(),
+            {model["alias"] for model in self.models} - {alias},
+        )
+        return self.failure(only=alias)
 
     def test_exhausted_quota_names_the_models_and_suggests_a_quota_change(self):
         self.azure.meters[1]["currentValue"] = 150
 
-        message = self.failure()
+        message = self.assert_skipped("astra", "no unallocated quota")
 
         self.assertIn("astra", message)
         self.assertIn("no unallocated quota", message)
@@ -1278,32 +1331,69 @@ class PreflightDiagnosticsTests(unittest.TestCase):
         self.assertNotIn("another region", message)
 
     def test_missing_regional_capacity_suggests_another_region_or_model(self):
-        key = list(self.azure._regional)[1]
-        identity, _ = self.azure._regional[key]
-        self.azure._regional[key] = (identity, 0)
+        self.azure.regional_capacity(1, 0)
 
-        message = self.failure()
+        message = self.assert_skipped("astra", "no Azure-reported regional capacity")
 
-        self.assertIn("no Azure-reported regional capacity", message)
+        self.assertIn(f"in {paths.user_models()}", message)
         self.assertIn("another region with --location", message)
         self.assertNotIn("Management center", message)
 
     def test_unlisted_model_suggests_another_region_or_model(self):
         self.azure.catalog.pop()
 
+        message = self.assert_skipped("terra", "is not listed for GlobalStandard")
+
+        self.assertIn("another region with --location", message)
+
+    def test_a_retired_version_is_skipped_although_azure_reports_capacity(self):
+        self.azure.catalog[0]["model"]["lifecycleStatus"] = "Deprecated"
+        self.assert_skipped("luna", "has retired this version")
+
+        self.azure.catalog[0]["model"]["lifecycleStatus"] = "Deprecating"
+        self.assertEqual(self.preflight().skipped, [])
+
+    def test_the_meter_of_fine_tuned_copies_is_ignored(self):
+        model = self.azure.catalog[0]["model"]
+        (sku,) = model["skus"]
+        fine_tuned = {**sku, "usageName": f"{sku['usageName']}-finetune"}
+        model["skus"] = [fine_tuned, sku]
+
+        self.assertEqual(self.preflight().capacities["luna"], 70)
+
+    def test_conflicting_catalog_entries_stop_the_deployment(self):
+        model = self.azure.catalog[0]["model"]
+        (sku,) = model["skus"]
+        model["skus"] = [sku, {**sku, "usageName": "another"}]
+
+        self.assertIn("conflicting GlobalStandard catalog entries", self.failure())
+
+    def test_models_that_share_a_quota_have_no_largest_capacity(self):
+        sku = self.azure.catalog[1]["model"]["skus"][0]
+        sku["usageName"] = self.azure.meters[0]["name"]["value"]
+
+        self.assertRegex(self.failure(), r"astra \(.*\): shares its quota with luna")
+
+        # If only one of them can be deployed, it can have all of the quota.
+        self.azure.regional_capacity(0, 0)
+        self.assertEqual(self.preflight().capacities["astra"], 50)
+
+    def test_a_failure_also_lists_the_models_that_would_be_skipped(self):
+        self.azure.meters[1]["currentValue"] = 150
+        self.azure.meters.pop(0)
+
         message = self.failure()
 
-        self.assertIn("is not listed for GlobalStandard", message)
-        self.assertIn("another region with --location", message)
+        self.assertIn("luna", message)
+        self.assertIn("astra", message)
+        self.assertNotIn("terra", message)
 
     def test_disallowed_sizes_suggest_valid_sizing(self):
         # astra only accepts 25, 50 or 100 units; only 20 are free.
         self.azure.meters[1]["currentValue"] = 130
 
-        message = self.failure()
+        message = self.assert_skipped("astra", "no valid capacity fits")
 
-        self.assertIn("astra", message)
-        self.assertIn("no valid capacity fits", message)
         self.assertIn("--max-quota picks the largest valid capacity", message)
 
     def test_missing_quota_meter_is_reported_as_missing_data(self):

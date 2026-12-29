@@ -93,6 +93,11 @@ def secrets() -> Path:
     return state_root() / ".secrets"
 
 
+def user_models() -> Path:
+    """Return the user's own list of models, which need not exist."""
+    return state_root() / ".local" / MODELS.name
+
+
 def telemetry() -> Path:
     """Return the directory of recorded telemetry and its reports."""
     return state_root() / ".local" / "telemetry"
