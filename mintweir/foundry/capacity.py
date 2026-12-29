@@ -14,6 +14,7 @@ from mintweir.foundry.diagnostics import (
     findings,
     recovery_steps,
 )
+from mintweir.shared.snapshot import capability_enabled
 
 SKU = "GlobalStandard"
 FORMAT = "OpenAI"
@@ -63,9 +64,9 @@ def read_region(subscription: str, name: str) -> Region:
     return Region(name, catalog, regional_usage(subscription, name))
 
 
-# The steps for each model: ``offer``, then ``model_capacities``, then
-# ``largest_capacity``. The first and the last raise Problem if the model cannot be
-# deployed.
+# ``deploy --max-quota`` and ``models`` both take these steps for each model, so that
+# they agree: ``offer``, then ``model_capacities``, then ``largest_capacity``. The
+# first and the last raise Problem if the model cannot be deployed.
 
 
 @dataclass(frozen=True)
@@ -161,6 +162,32 @@ def maximum_capacities(
     if errors or not capacities:
         raise FoundryError(_preflight_failure(region, errors + skipped, found))
     return Preflight(capacities, skipped)
+
+
+def offered_models(region: Region) -> list[dict[str, str]]:
+    """Return the name and version of each model that the proxy could serve.
+
+    They have a Global Standard SKU and support the Responses API.
+    """
+    offered: dict[tuple[str, str], dict[str, str]] = {}
+
+    for row in region.catalog:
+        model = row.get("model")
+        name, version = field(model, "name"), field(model, "version")
+        if (
+            text(row.get("kind")) not in KINDS
+            or text(field(model, "format")) != FORMAT.casefold()
+            or not isinstance(name, str)
+            or not isinstance(version, str)
+            or not capability_enabled(field(model, "capabilities"), "responses")
+            or not _base_skus(model)
+        ):
+            continue
+        offered.setdefault(
+            (name.casefold(), version), {"name": name, "version": version}
+        )
+
+    return list(offered.values())
 
 
 def _failure_text(error: Exception) -> str:
