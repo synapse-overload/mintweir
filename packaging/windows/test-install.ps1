@@ -226,6 +226,7 @@ Require (-not (Get-ItemProperty $runKey -ErrorAction SilentlyContinue).MintWeir)
 Require ((Get-UserPath) -ceq $pathBefore) 'PATH is not what it was'
 Require (Test-Path "$state\.secrets\foundry.json") 'the removal deleted the settings'
 $log = Get-Content "$state\.local\logs\proxy.log" -Raw
+Require ($log -match "Listening on port $port" -and $log -match 'Application startup complete') 'the log lacks the messages of the app or its server'
 Require (-not $log.Contains('made-up-key') -and -not $log.Contains($key)) 'a key is in the log'
 
 Say 'Install again with the old settings, and delete them'

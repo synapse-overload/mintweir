@@ -282,6 +282,36 @@ class RunningAppTests(AppTestCase):
         self.assertNotIn(token, self.log())
 
 
+class ProgramTests(AppTestCase):
+    """The app in a process of its own, as Windows starts it."""
+
+    PROGRAM = """
+import runpy, sys
+from pathlib import Path
+from mintweir.shared import paths
+
+state = Path(sys.argv[1])
+paths.state_root = lambda: state
+sys.argv[1:] = ["run"]
+runpy.run_module("mintweir.proxy.windows_app", run_name="__main__")
+"""
+
+    def test_its_own_messages_reach_the_log(self):
+        self.set_up()
+        with socket.create_server((address.HOST, self.port)):
+            result = subprocess.run(
+                [*proxy_process.python_command(self.PROGRAM), str(self.state)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(
+            f"Cannot bind the managed proxy to 127.0.0.1:{self.port}", self.log()
+        )
+
+
 class ReadinessTests(AppTestCase):
     """``start`` returns once the proxy answers, and only asks the app's own port."""
 

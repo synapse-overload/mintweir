@@ -30,7 +30,7 @@ from mintweir.proxy.config import prepare_proxy, write_config
 from mintweir.proxy.process import open_listener, set_proxy_runtime, spawn_server
 from mintweir.proxy.server.main import STATUS_PATH
 from mintweir.proxy.supervisor import State, Supervisor
-from mintweir.shared import paths, settings, system_state
+from mintweir.shared import ownership, paths, settings, system_state
 from mintweir.shared.private_files import atomic_write
 from mintweir.shared.upstream_credentials import BASE_VAR, KEY_VAR, SAVED_FILE
 
@@ -59,7 +59,9 @@ if sys.platform == "win32":
 else:
     NO_WINDOW = DETACHED = 0
 
-log = logging.getLogger(__name__)
+# By its name: in the app itself, __name__ is "__main__", whose messages would not
+# reach the log of this package.
+log = logging.getLogger("mintweir.proxy.windows_app")
 
 
 # --- The installation ---------------------------------------------------------
@@ -434,6 +436,7 @@ def main() -> int:
     if sys.argv[1:] != ["run"]:
         print("Use 'mintweir service' instead.", file=sys.stderr)
         return 2
+    ownership.own_new_files()
     return run_app()
 
 
