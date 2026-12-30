@@ -66,6 +66,30 @@ jobs:
           path: htmlcov/
           retention-days: 14
 
+  windows:
+    # The branches for Windows only run there. The coverage floor is checked above.
+    name: Windows test ${{ matrix.part }}
+    runs-on: windows-2025
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: server
+            arguments: tests/proxy/server
+          - part: others
+            arguments: tests --ignore=tests/proxy/server
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          checksum: 4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f
+          enable-cache: false
+      - run: uv run --locked pytest ${{ matrix.arguments }}
+
   template:
     # The package ships the compiled template, so that deploying needs no Bicep
     # compiler. Check that it was rebuilt after the last change to its source.
