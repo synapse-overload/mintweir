@@ -112,10 +112,16 @@ including Python. Then open a **new** terminal and [set up the machine](#set-up-
   `Get-FileHash MintWeir-setup.exe` in PowerShell with
   [SHA256SUMS](https://github.com/synapse-overload/mintweir/releases/latest/download/SHA256SUMS). Then
   choose **More info** and **Run anyway**. Smart App Control or your organization may still block it.
-- **Upgrade:** run a newer installer. Settings, keys and the port stay, and a running proxy restarts.
+- **Upgrade:** run a newer installer. Settings, keys and the port stay, and a running proxy restarts. Start
+  other `mintweir` commands again that were running meanwhile, such as `launch`. Running the installer once
+  more also repairs a damaged installation.
 - **Remove:** in the Windows settings, under **Apps**. It asks whether to delete your keys and settings
-  too, and keeps them unless you say so. It leaves your Azure account as it is, and the `litellm`
-  entries in `~/.copilot/providers.json` and the two `foundry` files in `~/.codex`; delete those yourself.
+  too, and keeps them unless you say so. The rest is up to you:
+  - the `litellm` entries in `~/.copilot/providers.json`, and the two `foundry` files in `~/.codex`;
+  - in the Azure portal, the firewall rule for this PC, under **Networking** of the account;
+  - the Azure key, which stays valid. To replace it, run `mintweir rotate-key --slot key1 --yes`
+    [before you remove MintWeir](#operations), or regenerate it in the portal. Other clients that use it
+    then need the new one.
 - **Arm:** the installer is for x64. Windows 11 on Arm can emulate that, but nobody has tested it.
 
 **The rest of this README is written for the Linux packages.** On Windows:
