@@ -586,6 +586,17 @@ class ProxyTests(unittest.TestCase):
         self.assertIn(settings, updated)
 
     @patch.object(codex, "_bundled_models", return_value={})
+    def test_codex_accepts_a_profile_saved_with_windows_line_endings(self, _):
+        profile, _catalog = self.codex_files()
+        self.seed_catalog(deployment("astra"))
+        args = ["configure", "--client", "codex"]
+        self.assertEqual(proxy_cli.main(args), 0)
+        profile.write_bytes(profile.read_bytes().replace(b"\n", b"\r\n"))
+
+        self.assertEqual(proxy_cli.main([*args, "--port", "4555"]), 0)
+        self.assertIn(b":4555/v1", profile.read_bytes())
+
+    @patch.object(codex, "_bundled_models", return_value={})
     def test_codex_refuses_edits_to_either_file(self, _):
         profile, catalog = self.codex_files()
         self.seed_catalog(deployment("astra"))

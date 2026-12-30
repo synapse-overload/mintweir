@@ -112,7 +112,8 @@ def _load_profile(profile: str | None, catalog: str | None, home: Path) -> TOMLD
         header, _, body = profile.partition("\n")
         try:
             document = tomlkit.parse(body)
-            if header + "\n" == _header(document, catalog):
+            # An editor on Windows may have saved the file with its line endings.
+            if header.removesuffix("\r") + "\n" == _header(document, catalog):
                 return document
         except KeyError, TypeError, ValueError:
             pass
