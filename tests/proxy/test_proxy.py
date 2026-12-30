@@ -104,14 +104,27 @@ def any_port():
 
     The tests must also pass while a real proxy runs on this machine.
     """
-    open_listener = proxy_process._open_listener
-    return patch.object(proxy_process, "_open_listener", lambda port: open_listener(0))
+    open_listener = proxy_process.open_listener
+    return patch.object(proxy_process, "open_listener", lambda port: open_listener(0))
+
+
+def no_hand_over():
+    """Let a stand-in for a process receive no port; test_process.py covers that."""
+    if os.name != "nt":
+        return contextlib.nullcontext()
+    return patch.object(proxy_process, "_hand_over")
+
+
+def assert_asked_to_stop(process):
+    ask = process.stdin.close if os.name == "nt" else process.terminate
+    ask.assert_called_once_with()
 
 
 class ConfiguredLocationTests(unittest.TestCase):
     def test_start_uses_the_given_directories_and_passes_them_on(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.enterContext(any_port())
+        self.enterContext(no_hand_over())
         self.enterContext(patch.dict(os.environ))
         for name in (upstream_credentials.BASE_VAR, upstream_credentials.KEY_VAR):
             os.environ.pop(name, None)
@@ -162,6 +175,7 @@ class ProxyTests(unittest.TestCase):
             patch.object(paths, "state_root", return_value=self.directory)
         )
         self.enterContext(any_port())
+        self.enterContext(no_hand_over())
         self.enterContext(contextlib.redirect_stdout(StringIO()))
         self.stderr = self.enterContext(contextlib.redirect_stderr(StringIO()))
         self.enterContext(patch.dict(os.environ, clear=False))
@@ -972,7 +986,7 @@ class ProxyTests(unittest.TestCase):
 
         args, kwargs = run.call_args
 
-        self.assertEqual(args[0][1:3], ["-m", "mintweir.proxy.server.main"])
+        self.assertIn("mintweir.proxy.server.main", args[0][2])
         self.assert_one_worker(args[0][3:])
         self.assertEqual(args[0][-4:], ["--host", "127.0.0.1", "--port", "4012"])
         self.assertNotIn("fake-upstream", args[0])
@@ -983,7 +997,7 @@ class ProxyTests(unittest.TestCase):
         # LiteLLM imports from its working directory, so it must not be the user's.
         self.assertEqual(kwargs["cwd"], paths.IMPORT_ROOT)
 
-    @unittest.skipIf(os.name == "nt", "Windows does not pass on the socket")
+    @unittest.skipIf(os.name == "nt", "test_process.py covers Windows")
     def test_the_server_receives_a_port_that_already_listens(self):
         self.seed_catalog(deployment("astra"))
         reached = []
@@ -1002,13 +1016,12 @@ class ProxyTests(unittest.TestCase):
 
         self.assertEqual(reached, [sys.executable])
 
-    @unittest.skipIf(os.name == "nt", "Windows does not pass on the socket")
     def test_no_server_starts_on_a_port_of_another_program(self):
         self.seed_catalog(deployment("astra"))
         taken = address.port_unavailable(4000, OSError("in use"))
 
         with (
-            patch.object(proxy_process, "_open_listener", side_effect=taken),
+            patch.object(proxy_process, "open_listener", side_effect=taken),
             patch.object(subprocess, "Popen") as run,
         ):
             self.assertEqual(proxy_cli.main(["start", "--port", "4000"]), 1)
@@ -1373,7 +1386,7 @@ class ProxyTests(unittest.TestCase):
             proxy_run.start(proxy_run.StartOptions(4000))
 
         self.assertEqual(stopped.exception.code, 0)
-        process.terminate.assert_called_once_with()
+        assert_asked_to_stop(process)
         self.assertEqual(process.wait.call_count, 2)
         self.assertEqual(list(runtime.iterdir()), [])
         self.assertIs(signal.getsignal(signal.SIGTERM), before)
@@ -1437,7 +1450,7 @@ class ProxyTests(unittest.TestCase):
 
         proxy_process.stop_proxy(process)
 
-        process.terminate.assert_called_once_with()
+        assert_asked_to_stop(process)
         process.kill.assert_called_once_with()
 
     def test_stopping_leaves_an_exited_proxy_alone(self):

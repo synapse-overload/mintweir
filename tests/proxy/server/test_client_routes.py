@@ -79,13 +79,13 @@ class MiddlewareTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.reached, [])
 
 
-@unittest.skipIf(os.name == "nt", "Windows does not pass on the socket")
 class ListenerTests(unittest.TestCase):
     @override
     def setUp(self):
         self.enterContext(patch.dict(os.environ))
         self.enterContext(patch.object(uvicorn.Server, "run", uvicorn.Server.run))
 
+    @unittest.skipIf(os.name == "nt", "tests/proxy/test_process.py covers Windows")
     def test_the_server_uses_the_inherited_socket(self):
         used = []
 

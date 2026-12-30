@@ -20,9 +20,7 @@ from mintweir.proxy.clients.copilot import provider_entries
 from mintweir.proxy.config import models_for, prepare_proxy, write_config
 from mintweir.proxy.credentials import proxy_key
 from mintweir.proxy.process import (
-    SERVER_MODULE,
     clean_exit_on_sigterm,
-    python_command,
     set_proxy_runtime,
     start_server,
     stop_proxy,
@@ -163,19 +161,16 @@ def _spawn_proxy(
     config_path: Path, port: int, environment: dict[str, str]
 ) -> subprocess.Popen[bytes]:
     """Start a silent LiteLLM process in its own process group."""
-    options: dict[str, Any] = {"start_new_session": True}
+    options: dict[str, Any] = {"start_new_session": True, "stdin": subprocess.DEVNULL}
 
     if sys.platform == "win32":
-        options = {
-            "creationflags": subprocess.CREATE_NEW_PROCESS_GROUP,
-            "command": python_command(f"from {SERVER_MODULE} import main; main()"),
-        }
+        # Standard input is how the server receives the port.
+        options = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
 
     return start_server(
         config_path,
         port,
         environment,
-        stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.STDOUT,
         **options,
