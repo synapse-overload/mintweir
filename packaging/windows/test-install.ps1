@@ -195,7 +195,8 @@ Require (-not $running.HasExited) 'the upgrade ended the command'
 Wait-Ready
 Stop-Process -Force -Id $running.Id
 
-Say 'Installing again repairs a damaged installation'
+Say 'Installing again repairs a damaged installation, also while it runs'
+Require (Get-AppProcess) 'the app does not run'
 Remove-Item -Recurse -Force "$program\Lib\encodings"
 Require ((Setup $Installer) -eq 0) 'the installer refused to repair the app'
 Wait-Ready
@@ -236,9 +237,11 @@ $null = Must mintweir service stop
 $null = Must "$program\python.exe" -I -m mintweir.proxy.windows_install delete-state
 Require (-not (Test-Path $state)) 'the settings were not deleted'
 
-Say 'Remove a damaged installation'
+Say 'Remove a damaged installation while it runs'
+$null = Must mintweir setup --endpoint https://my-foundry.openai.azure.com --key-file "$work\key" --snapshot "$work\snapshot.json" --port $port
 Remove-Item -Recurse -Force "$program\Lib\encodings"
 Remove-App
+Require (-not (Get-AppProcess)) 'the damaged app still runs'
 Require (-not (Test-Path $program)) 'the damaged program was left behind'
 Require (-not (Get-ItemProperty $runKey -ErrorAction SilentlyContinue).MintWeir) 'the damaged app still starts at sign-in'
 Remove-Item -Recurse -Force $work

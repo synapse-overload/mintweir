@@ -52,6 +52,16 @@ Var Copying  ; "yes" while $INSTDIR is incomplete
   Pop $Output
 !macroend
 
+; End the programs that run from the program directory, when its Python is too
+; damaged to ask the app. Only a 64-bit PowerShell sees where 64-bit programs are,
+; and this is a 32-bit one. The directory comes from the environment, because a
+; user name may contain a quote.
+!macro StopByForce
+  nsExec::ExecToStack `"$WINDIR\sysnative\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "Get-Process python, pythonw, mintweir -ErrorAction SilentlyContinue | Where-Object { $$_.Path -and $$_.Path.StartsWith($$env:LOCALAPPDATA + '\Programs\MintWeir\', 'OrdinalIgnoreCase') } | Stop-Process -Force"`
+  Pop $0
+  Pop $Output
+!macroend
+
 ; Always this directory, whatever /D= or a copied uninstaller says, because the
 ; whole of it is deleted.
 !macro FixDirectory
@@ -95,7 +105,8 @@ Section
       DetailPrint "$Output"
       MessageBox MB_YESNO|MB_ICONEXCLAMATION "The installed version cannot be stopped; it may be damaged.$\r$\n$\r$\n$Output$\r$\n$\r$\nReplace it anyway?" /SD IDYES IDYES +2
         Abort
-      ; Starting an app that already runs, or was never set up, does nothing.
+      !insertmacro StopByForce
+      ; Starting an app that was never set up does nothing.
       StrCpy $Ran 10
     ${EndIf}
   ${EndIf}
@@ -190,6 +201,7 @@ Section "Uninstall"
     DetailPrint "$Output"
     MessageBox MB_YESNO|MB_ICONEXCLAMATION "MintWeir cannot be stopped; it may be damaged.$\r$\n$\r$\n$Output$\r$\n$\r$\nRemove it anyway?" /SD IDYES IDYES +2
       Abort
+    !insertmacro StopByForce
     ; Python could not do this. PATH keeps an entry that leads nowhere.
     DeleteRegValue HKCU "${RUN_KEY}" "MintWeir"
   ${EndIf}
