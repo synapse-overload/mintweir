@@ -8,6 +8,8 @@
 Unicode true
 SetCompressor /SOLID lzma
 SetCompressorDictSize 64
+; A file that cannot be written ends the installation instead of being left out.
+AllowSkipFiles off
 RequestExecutionLevel user
 
 !include LogicLib.nsh
@@ -16,6 +18,7 @@ RequestExecutionLevel user
 !include x64.nsh
 
 !define MARKER "mintweir-app"
+!define RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\MintWeir"
 
 Name "MintWeir"
@@ -40,6 +43,7 @@ VIAddVersionKey "LegalCopyright" "GPL-3.0-only"
 Var Ran      ; exit status of "before-upgrade": 10 if the app was running
 Var Output   ; what a step printed
 Var Moved    ; "yes" while the previous version waits in $INSTDIR.old
+Var Copying  ; "yes" while $INSTDIR is incomplete
 
 ; Run a step with the bundled Python. $0 is its exit status.
 !macro Step NAME
@@ -68,6 +72,15 @@ FunctionEnd
 Section
   StrCpy $Ran 0
   StrCpy $Moved ""
+  StrCpy $Copying ""
+
+  ; The marker is copied last. Without it, an earlier installation was interrupted,
+  ; and the version before that one, if there was one, is still complete.
+  ${IfNot} ${FileExists} "$INSTDIR\${MARKER}"
+  ${AndIf} ${FileExists} "$INSTDIR.old\${MARKER}"
+    RMDir /r "$INSTDIR"
+    Rename "$INSTDIR.old" "$INSTDIR"
+  ${EndIf}
   ; What an earlier upgrade could not delete, because it still ran.
   RMDir /r "$INSTDIR.old"
 
@@ -77,9 +90,13 @@ Section
     StrCpy $Ran $0
     ${If} $Ran != 0
     ${AndIf} $Ran != 10
+      ; It may be damaged, and installing again is what repairs it. Files that
+      ; are really in use still prevent that below.
       DetailPrint "$Output"
-      MessageBox MB_ICONSTOP "The installed version cannot be stopped.$\r$\n$\r$\n$Output" /SD IDOK
-      Abort
+      MessageBox MB_YESNO|MB_ICONEXCLAMATION "The installed version cannot be stopped; it may be damaged.$\r$\n$\r$\n$Output$\r$\n$\r$\nReplace it anyway?" /SD IDYES IDYES +2
+        Abort
+      ; Starting an app that already runs, or was never set up, does nothing.
+      StrCpy $Ran 10
     ${EndIf}
   ${EndIf}
 
@@ -87,7 +104,8 @@ Section
     ; Moving the directory fails as a whole if a program has a file in it open, so
     ; that a failed upgrade leaves the installed version complete. A process that
     ; was just stopped can take a moment to disappear. Programs that merely run
-    ; from there, such as "mintweir watch" in a terminal, go on in the old copy.
+    ; from there, such as "mintweir watch" in a terminal, do not prevent it. They
+    ; keep running, but have to be started again.
     ${For} $1 1 20
       ClearErrors
       Rename "$INSTDIR" "$INSTDIR.old"
@@ -106,10 +124,18 @@ Section
     ${EndIf}
   ${EndIf}
 
+  StrCpy $Copying "yes"
+  ClearErrors
   SetOutPath "$INSTDIR"
-  File /r "${PROGRAM}\*.*"
+  File /r /x "${MARKER}" "${PROGRAM}\*.*"
   WriteUninstaller "$INSTDIR\uninstall.exe"
+  File "${PROGRAM}\${MARKER}"
   SetOutPath "$TEMP"
+  ${If} ${Errors}
+    MessageBox MB_ICONSTOP "The files could not be copied. Is the disk full?" /SD IDOK
+    Abort
+  ${EndIf}
+  StrCpy $Copying ""
 
   !insertmacro Step "installed"
   ${If} $0 != 0
@@ -138,9 +164,11 @@ SectionEnd
 
 ; Also after "Cancel" while files are copied.
 Function .onInstFailed
-  ${If} $Moved == "yes"
+  ${If} $Copying == "yes"
     SetOutPath "$TEMP"
     RMDir /r "$INSTDIR"
+  ${EndIf}
+  ${If} $Moved == "yes"
     Rename "$INSTDIR.old" "$INSTDIR"
     ${If} $Ran = 10
       !insertmacro Step "after-upgrade"
@@ -157,20 +185,20 @@ Section "Uninstall"
   MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Also delete your keys and settings?$\r$\n$\r$\nThis deletes the saved Azure key, the Azure sign-in and the settings of MintWeir. Choose No to keep them for a later installation." /SD IDNO IDNO +2
     StrCpy $1 "delete"
 
-  ${If} ${FileExists} "$INSTDIR\python.exe"
-    !insertmacro Step "before-uninstall"
+  !insertmacro Step "before-uninstall"
+  ${If} $0 != 0
+    DetailPrint "$Output"
+    MessageBox MB_YESNO|MB_ICONEXCLAMATION "MintWeir cannot be stopped; it may be damaged.$\r$\n$\r$\n$Output$\r$\n$\r$\nRemove it anyway?" /SD IDYES IDYES +2
+      Abort
+    ; Python could not do this. PATH keeps an entry that leads nowhere.
+    DeleteRegValue HKCU "${RUN_KEY}" "MintWeir"
+  ${EndIf}
+
+  ${If} $1 == "delete"
+    !insertmacro Step "delete-state"
     ${If} $0 != 0
       DetailPrint "$Output"
-      MessageBox MB_ICONSTOP "MintWeir cannot be stopped. Nothing was removed.$\r$\n$\r$\n$Output" /SD IDOK
-      Abort
-    ${EndIf}
-
-    ${If} $1 == "delete"
-      !insertmacro Step "delete-state"
-      ${If} $0 != 0
-        DetailPrint "$Output"
-        MessageBox MB_ICONEXCLAMATION "Your keys and settings could not be deleted.$\r$\n$\r$\n$Output" /SD IDOK
-      ${EndIf}
+      MessageBox MB_ICONEXCLAMATION "Your keys and settings could not be deleted. They are still in $LOCALAPPDATA\mintweir; delete that directory yourself.$\r$\n$\r$\n$Output" /SD IDOK
     ${EndIf}
   ${EndIf}
 

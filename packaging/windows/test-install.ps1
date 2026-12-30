@@ -195,6 +195,11 @@ Require (-not $running.HasExited) 'the upgrade ended the command'
 Wait-Ready
 Stop-Process -Force -Id $running.Id
 
+Say 'Installing again repairs a damaged installation'
+Remove-Item -Recurse -Force "$program\Lib\encodings"
+Require ((Setup $Installer) -eq 0) 'the installer refused to repair the app'
+Wait-Ready
+
 Say 'An app that was stopped stays stopped'
 $null = Must mintweir service stop
 Require (-not (Get-AppProcess)) 'the app still runs'
@@ -203,6 +208,13 @@ Require ((Setup $Installer) -eq 0) 'the upgrade failed'
 Start-Sleep 3
 Require (-not (Get-AppProcess)) 'the upgrade started a stopped app'
 Require (-not (Test-Path "$program.old")) 'the old version was left behind for good'
+
+Say 'An interrupted upgrade can be repeated'
+Rename-Item $program "$program.old"
+$null = New-Item -ItemType Directory $program
+Copy-Item "$program.old\python.exe" $program
+Require ((Setup $Installer) -eq 0) 'the installer failed after an interruption'
+Require (-not (Test-Path "$program.old")) 'the interrupted upgrade left files behind'
 $null = Must mintweir service start
 
 Say 'Remove'
@@ -219,10 +231,16 @@ Say 'Install again with the old settings, and delete them'
 Require ((Setup $Installer) -eq 0) 'the installer failed'
 $null = Must mintweir service start
 $null = Must mintweir check
+Require ((Get-ItemProperty $runKey).MintWeir -like "`"$program\pythonw.exe`"*") 'the app does not start at sign-in any more'
 $null = Must mintweir service stop
 $null = Must "$program\python.exe" -I -m mintweir.proxy.windows_install delete-state
 Require (-not (Test-Path $state)) 'the settings were not deleted'
+
+Say 'Remove a damaged installation'
+Remove-Item -Recurse -Force "$program\Lib\encodings"
 Remove-App
+Require (-not (Test-Path $program)) 'the damaged program was left behind'
+Require (-not (Get-ItemProperty $runKey -ErrorAction SilentlyContinue).MintWeir) 'the damaged app still starts at sign-in'
 Remove-Item -Recurse -Force $work
 
 Say 'Everything passed'
