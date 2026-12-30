@@ -130,7 +130,12 @@ def holds_port() -> bool:
 
 
 def start() -> None:
-    """Start the app unless it runs, and wait until the proxy answers."""
+    """Start the app unless it runs, and wait until the proxy answers.
+
+    It then also starts at every sign-in: an app that was removed and installed
+    again has its settings, but not this. Task Manager's switch stays as it is.
+    """
+    register()
     if status() is not None:
         _wait_for_answer()
         return
@@ -276,6 +281,10 @@ def run_app() -> int:
         except (OSError, ValueError) as error:
             log.error("%s", error)
             return 1
+        except Exception:
+            # Without a window, the log is the only place where anyone can see it.
+            log.exception("The app ended unexpectedly.")
+            return 1
     return 0
 
 
@@ -292,8 +301,9 @@ def _supervise() -> None:
     port = settings.saved_port()
     try:
         commands = control.Control(control.address_for(paths.state_root()))
-    except OSError:
-        return  # The app runs already.
+    except OSError as error:
+        log.info("Not started, because the app seems to run already: %s", error)
+        return
 
     with contextlib.closing(commands), open_listener(port) as listener:
         token = secrets.token_hex(32)
@@ -357,12 +367,25 @@ class LogFile(RotatingFileHandler):
 
     @override
     def doRollover(self) -> None:
-        try:
-            super().doRollover()
-        except OSError:
-            # Windows does not rename a file that someone is reading. Go on with
-            # the same one until they have finished.
-            self.stream = self._open()
+        """Move each file on by one, unless someone is reading the current one.
+
+        Windows does not rename that. The older files must then stay as well:
+        otherwise every new line would push one of them out.
+        """
+        if self.stream is not None:
+            self.stream.close()
+
+        current = Path(self.baseFilename)
+        full = current.with_name(f"{current.name}.full")
+        with contextlib.suppress(OSError):
+            os.replace(current, full)
+            for number in range(self.backupCount - 1, 0, -1):
+                older = current.with_name(f"{current.name}.{number}")
+                if older.exists():
+                    os.replace(older, f"{current}.{number + 1}")
+            os.replace(full, f"{current}.1")
+
+        self.stream = self._open()
 
     @override
     def handleError(self, record: logging.LogRecord) -> None:

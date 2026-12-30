@@ -18,12 +18,13 @@ from unittest.mock import Mock, patch
 import uuid
 
 from mintweir import cli
+from mintweir.foundry.account import Target
 from mintweir.foundry.azure import FoundryError
 from mintweir.proxy import address, credentials, windows_app
 from mintweir.proxy import process as proxy_process
 from mintweir.proxy.supervisor import State
 from mintweir.setup import apply as setup_apply
-from mintweir.setup.plan import check_port
+from mintweir.setup.plan import Plan, check_port
 from mintweir.shared import paths, settings, system_state
 from mintweir.shared.upstream_credentials import BASE_VAR, KEY_VAR
 
@@ -147,6 +148,32 @@ class RunningAppTests(AppTestCase):
         self.assertFalse(windows_app.stop())
         self.assertEqual(address.launch_port(self.port), self.port)
 
+    def test_starting_also_starts_it_at_the_next_sign_in(self):
+        """An app that was removed and installed again has lost its entry."""
+        self.set_up()
+
+        windows_app.start()
+
+        self.registered.assert_called_once_with()
+
+    def test_an_unexpected_error_is_logged(self):
+        self.set_up()
+        with patch.object(
+            windows_app, "open_listener", side_effect=RuntimeError("odd")
+        ):
+            self.assertEqual(windows_app.run_app(), 1)
+
+        self.assertIn("RuntimeError: odd", self.log())
+
+    def test_an_app_that_cannot_have_its_pipe_says_so(self):
+        self.set_up()
+        with patch.object(
+            windows_app.control, "Control", side_effect=PermissionError("taken")
+        ):
+            self.assertEqual(windows_app.run_app(), 0)
+
+        self.assertIn("taken", self.log())
+
     def test_starting_twice_keeps_the_first(self):
         self.set_up()
         windows_app.start()
@@ -208,7 +235,7 @@ class RunningAppTests(AppTestCase):
 
         self.assertEqual((len(self.threads), len(self.servers)), (1, 2))
         self.assertIsNotNone(self.servers[0].poll())
-        self.registered.assert_called_once_with()
+        self.registered.assert_called_with()
 
     def test_restart_with_another_port_moves_the_app(self):
         self.set_up()
@@ -330,10 +357,26 @@ class LogTests(unittest.TestCase):
         with self.path.open(encoding="utf-8"):
             self.write("still written")
 
-        text = "".join(
+        self.assertIn("still written", self.everything())
+
+    def everything(self):
+        return "".join(
             path.read_text(encoding="utf-8") for path in self.path.parent.iterdir()
         )
-        self.assertIn("still written", text)
+
+    def test_someone_reading_the_log_loses_no_older_one(self):
+        self.handler.maxBytes = 100
+        for number in range(4):
+            self.write(f"file {number} " + "x" * 90)
+
+        with self.path.open(encoding="utf-8"):
+            for number in range(10):
+                self.write(f"line {number}")
+
+        text = self.everything()
+        for number in range(1, 4):
+            self.assertIn(f"file {number} ", text)
+        self.assertIn("line 9", text)
 
 
 if sys.platform == "win32":
@@ -446,12 +489,30 @@ class SetupTests(AppTestCase):
             patch.object(windows_app, "restart", return_value=True) as restart,
             contextlib.redirect_stdout(io.StringIO()) as output,
         ):
+            setup_apply._start_app(4100)
             setup_apply._report(4100)
 
         restart.assert_called_once_with(4100)
         self.assertIn("http://127.0.0.1:4100/v1", output.getvalue())
         self.assertIn("mintweir configure", output.getvalue())
         self.assertNotIn("systemd", output.getvalue())
+
+    def test_a_firewall_that_cannot_be_changed_does_not_stop_the_app(self):
+        """The message then says that everything else is configured."""
+        plan = Plan(Target("sub", "group", "account"), self.port, update_firewall=True)
+        with (
+            patch.object(setup_apply.keys, "refresh_target"),
+            patch.object(setup_apply.sync, "sync_deployments"),
+            patch.object(
+                setup_apply.foundry_firewall, "update", side_effect=OSError("denied")
+            ),
+            patch.object(windows_app, "restart", return_value=True) as restart,
+            contextlib.redirect_stdout(io.StringIO()),
+            self.assertRaisesRegex(FoundryError, "Everything except"),
+        ):
+            setup_apply.apply(plan)
+
+        restart.assert_called_once_with(self.port)
 
     def test_setup_accepts_only_the_port_that_its_own_app_uses(self):
         settings.save(port=self.port)

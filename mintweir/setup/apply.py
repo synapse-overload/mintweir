@@ -31,6 +31,7 @@ def apply(plan: Plan) -> None:
         AccountSelection(target.subscription, target.resource_group, target.name)
     )
     _save_local(plan.port)
+    _start_app(plan.port)
 
     if plan.update_firewall:
         try:
@@ -66,6 +67,7 @@ def apply_offline(plan: OfflinePlan) -> None:
         atomic_write(snapshot_path(paths.state_root(), endpoint), text)
         keys.publish_credentials(None, endpoint, key)
     _save_local(plan.port)
+    _start_app(plan.port)
     _report(plan.port)
 
 
@@ -97,11 +99,19 @@ def _save_local(port: int) -> None:
         raise FoundryError(str(error)) from None
 
 
-def _report(port: int) -> None:
-    program = "mintweir"
+def _start_app(port: int) -> None:
+    """Start the installed app on Windows; elsewhere there is none.
+
+    Before the firewall, whose failure must leave everything else configured.
+    """
     if windows_app.available():
         print("\nStarting the proxy; this can take a minute...", flush=True)
         windows_app.restart(port)
+
+
+def _report(port: int) -> None:
+    program = "mintweir"
+    if windows_app.available():
         print(
             f"Setup is complete. The proxy listens on {base_url(port)}, and starts "
             "whenever you sign in.\n"
