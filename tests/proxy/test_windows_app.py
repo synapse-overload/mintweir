@@ -87,7 +87,7 @@ class RunningAppTests(AppTestCase):
         super().setUp()
         self.servers = []
         self.threads = []
-        self.enterContext(patch.object(windows_app, "_start_process", self.launch))
+        self.enterContext(patch.object(windows_app, "launch", self.launch))
         self.enterContext(patch.object(windows_app, "get_json", return_value={}))
         self.enterContext(patch.object(windows_app, "prepare_proxy", self.prepare))
         self.enterContext(patch.object(windows_app, "spawn_server", self.spawn))
@@ -342,7 +342,7 @@ if sys.platform == "win32":
     class SignInTests(unittest.TestCase):
         @override
         def setUp(self):
-            self.key = rf"Software\MintWeirTests\{uuid.uuid4().hex}"
+            self.key = rf"Software\MintWeirTests-{uuid.uuid4().hex}"
             self.enterContext(patch.object(windows_app, "RUN_KEY", self.key))
             winreg.CreateKey(winreg.HKEY_CURRENT_USER, self.key).Close()
             self.addCleanup(winreg.DeleteKey, winreg.HKEY_CURRENT_USER, self.key)

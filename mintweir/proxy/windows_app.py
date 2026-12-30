@@ -142,7 +142,7 @@ def start() -> None:
     except ValueError as error:
         raise OSError(f"{error}. The app's log is {_log_file()}.") from None
 
-    _wait_for_answer(_start_process())
+    _wait_for_answer(launch())
 
 
 def stop() -> bool:
@@ -212,7 +212,7 @@ def _ask(command: control.Command) -> State | None:
     return control.ask(control.address_for(paths.state_root()), token, command)
 
 
-def _start_process() -> subprocess.Popen[bytes]:
+def launch() -> subprocess.Popen[bytes]:
     """Run the app as Windows does when the user signs in."""
     return subprocess.Popen(
         [str(program() / "pythonw.exe"), "-I", "-m", __spec__.name, "run"],
@@ -266,11 +266,7 @@ def _wait_for_answer(
 
 def run_app() -> int:
     """Hold the port and keep a server running until ``stop``."""
-    # A terminal may have started this. The app must do the same as after a
-    # sign-in, and use what setup saved.
-    for name in (paths.STATE_VARIABLE, paths.RUNTIME_VARIABLE, BASE_VAR, KEY_VAR):
-        os.environ.pop(name, None)
-
+    ignore_terminal()
     if not _is_set_up():
         return 0
 
@@ -281,6 +277,15 @@ def run_app() -> int:
             log.error("%s", error)
             return 1
     return 0
+
+
+def ignore_terminal() -> None:
+    """Forget the settings of the terminal that started this, if one did.
+
+    The app must do the same as after a sign-in, and use what setup saved.
+    """
+    for name in (paths.STATE_VARIABLE, paths.RUNTIME_VARIABLE, BASE_VAR, KEY_VAR):
+        os.environ.pop(name, None)
 
 
 def _supervise() -> None:
