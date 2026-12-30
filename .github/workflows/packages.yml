@@ -93,8 +93,10 @@ jobs:
           curl --fail --silent --show-error --location --output "$archive" \
             "https://downloads.sourceforge.net/project/nsis/NSIS%203/$VERSION/nsis-$VERSION.zip"
           echo "$SHA256 *$archive" | sha256sum --check
-          unzip -q "$archive" -d "$RUNNER_TEMP"
-          mv "$RUNNER_TEMP/nsis-$VERSION" "$RUNNER_TEMP/nsis"
+          # Windows has a tar that reads ZIP files; Git's own does not.
+          cd "$RUNNER_TEMP"
+          "$SYSTEMROOT/System32/tar.exe" -xf nsis.zip
+          mv "nsis-$VERSION" nsis
       - run: uv run --locked packaging/windows/build_installer.py --nsis "$env:RUNNER_TEMP\nsis\makensis.exe"
       # The runner is thrown away afterwards, as this test requires.
       - name: Install, use and remove it
