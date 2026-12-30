@@ -21,6 +21,7 @@ commands that manage the Azure account behind it. See [README.md](README.md).
 | `packaging/systemd/` | the service, its port, its account and its directories, for the deb and RPM packages |
 | `packaging/build.py`, `packaging/scripts/` | builds the runtime and application packages; what they run when installed and removed |
 | `packaging/test-install.sh` | installs, uses and removes the packages; for disposable systems only |
+| `packaging/windows/` | the installer for Windows: its build and NSIS script, `mintweir.exe`, and a test like the one above |
 | `mintweir/data/` | files shipped in the wheel: `main.bicep` with its compiled `main.json`, the pinned `foundry-models.json`, and the LiteLLM policy |
 | `README.md`, `docs/rate-limiting.md` | for users: setup and daily use; limits, counters, settings and telemetry |
 | `docs/run-from-source.md` | for users without a package: running from a checkout with `uv` |
@@ -53,6 +54,8 @@ one that it should not know.
 | `process.py`, `address.py` | the server's process, its environment and its port, for `start` and `launch` |
 | `credentials.py`, `config.py` | the upstream key and the clients' key; the LiteLLM configuration from the policy and the snapshot |
 | `service.py` | the systemd units of a system-wide installation: the port that systemd holds, restarts and upgrades |
+| `windows_app.py`, `control.py`, `supervisor.py` | the installed app on Windows, which does the same there: the app and its log, the pipe for `mintweir service`, restarts |
+| `windows_install.py` | what the Windows installer calls: the user's `PATH`, upgrades and deleting the state |
 | `clients/` | the `configure` command, Copilot's `providers.json`, and the opt-in Codex profile and deployment catalog |
 | `server/main.py` | entry point of the LiteLLM process: one worker, the inherited port, status route, request wrapper |
 | `server/client_routes.py` | the only routes that clients reach; LiteLLM's others would reveal the Azure key |

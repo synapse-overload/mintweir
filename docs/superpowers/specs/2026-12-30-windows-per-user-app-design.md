@@ -128,15 +128,16 @@ Linux: no keys and no request contents.
 | --- | --- |
 | `proxy/process.py`, `proxy/server/main.py` | socket handover, selector loop and stop by closed input on Windows |
 | `proxy/supervisor.py` (new) | runs, watches and restarts the server; works on every system, so that it is tested on all |
-| `proxy/windows_app.py` (new) | the installed app: marker, control pipe, sign-in entry, `PATH`, and what the installer calls |
+| `proxy/windows_app.py`, `proxy/control.py` (new) | the installed app, its sign-in entry, and the pipe that controls it |
+| `proxy/windows_install.py` (new) | what the installer calls: `PATH`, stopping and starting around an upgrade, deleting the state |
 | `proxy/service.py` | stays about systemd; `setup` picks one of the two |
 | `cli/proxy.py` | the `service` commands. Outside the Windows app they fail and name what to use instead |
 | `setup/apply.py`, `setup/plan.py` | start the app; recognize its port as the proxy's own |
 | `proxy/clients/codex.py` | accept a profile saved with Windows line endings, which it refuses today |
 | `packaging/windows/` (new) | build script, NSIS script, launcher, installation test |
 
-The Linux build's functions that are needed on both systems move to a shared module. The runtime
-package's version depends on `packaging/build.py`, so this makes Linux users download the runtime once more.
+The Windows build imports what it needs from `packaging/build.py`, which does not change. The version of the
+Linux runtime package depends on that file, so Linux users have nothing to download again.
 
 ## Build and release
 
@@ -144,8 +145,8 @@ package's version depends on `packaging/build.py`, so this makes Linux users dow
   and forbidden packages as the Linux runtime. A `litellm/enterprise` directory also fails the build.
 - One installer rather than two packages: Windows has no package manager to combine them. A trial
   payload was 494 MB installed and about 106 MB compressed.
-- The longest installed path was 131 characters below the program directory, within Windows' limit of
-  260. The build fails above 150.
+- The longest installed path is 151 characters below the program directory, whose own path rarely takes
+  more than 82. Windows allows 259 in all, so the build fails above 170.
 - `bin\mintweir.exe` is a launcher of about 20 lines of C#, built from this repository with the compiler that
   is part of Windows. A `.cmd` file would let `cmd.exe` reinterpret arguments, which `launch` already
   avoids for Copilot. Only `bin` is on the `PATH`, so that the bundled Python never replaces the user's.

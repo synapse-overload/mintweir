@@ -95,13 +95,42 @@ podman rm --force mintweir-test
 Run `packaging/test-install.sh` only on a system you can throw away: it adds users and removes the
 proxy's state.
 
+### The installer for Windows
+
+`packaging/windows/build_installer.py` builds `MintWeir-setup.exe`. It runs on Windows and needs
+[NSIS](https://nsis.sourceforge.io) 3, of which the ZIP file is enough:
+
+```powershell
+uv run packaging/windows/build_installer.py --nsis PATH_TO_MAKENSIS
+```
+
+- **One file** holds Python, the locked dependencies and the proxy, about 100 MB. It installs to
+  `%LOCALAPPDATA%\Programs\MintWeir` for the current user.
+- **`proxy/windows_app.py` replaces systemd.** The app holds the port, restarts the server and writes the log.
+  `mintweir service` and `setup` reach it through a named pipe (`proxy/control.py`).
+- **The app hands its listener to each server** through standard input, because Windows passes on no file
+  descriptors. The server must use asyncio's selector loop: the default one ties a listener to the first
+  process that uses it, and the next server could accept no connection. When standard input closes, the server
+  ends, which replaces SIGTERM.
+- **The NSIS script only copies files.** `proxy/windows_install.py` does everything else, above all editing
+  `PATH`, because NSIS cuts off texts after 1024 characters.
+- **An upgrade moves the old version aside first.** If a program has one of its files open, that fails as a
+  whole and the old version stays complete. A command that still runs goes on in the old copy, which the next
+  upgrade or the uninstaller deletes.
+
+The `Packages` workflow builds it and runs `packaging/windows/test-install.ps1`. To run that yourself, use a
+virtual machine with a clean checkpoint and a user without administrator rights: it installs and removes the
+app and deletes its state. With `-Pause` and `-Stranger` it also checks that a second user can neither read
+the keys nor take the port. What it cannot check is the start at sign-in: sign out and in again, and run
+`mintweir service status`.
+
 ### Release
 
 1. Raise `version` in `pyproject.toml`, run `uv lock`, and merge that.
 2. Tag the merge commit `vVERSION` and push the tag. The `Packages` workflow builds everything again
    and attaches it, with checksums, to a **draft** release. A `v` tag cannot be moved or deleted.
-3. Test the draft's packages: if the same code passed the tests above, one deb and one RPM system are
-   enough. Then publish the release on GitHub.
+3. Test the draft's packages: if the same code passed the tests above, one deb and one RPM system, and one
+   Windows machine, are enough. Then publish the release on GitHub.
 
 The release's files have no version in their names, because the README links to them through
 `releases/latest/download/`. Do not rename them.
