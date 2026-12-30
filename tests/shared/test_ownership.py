@@ -1,7 +1,6 @@
 """Files that a window with administrator rights creates still belong to the user."""
 
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
@@ -29,12 +28,16 @@ with contextlib.suppress(win32security.error):
     win32security.SetTokenInformation(token, win32security.TokenOwner, administrators)
 
 ownership.own_new_files()
-atomic_write(Path(sys.argv[1]) / "private" / "key", "secret")
+key = Path(sys.argv[1]) / "private" / "key"
+atomic_write(key, "secret")
+
+user, _ = win32security.GetTokenInformation(token, win32security.TokenUser)
+for path in (key, key.parent):
+    security = win32security.GetFileSecurity(
+        str(path), win32security.OWNER_SECURITY_INFORMATION
+    )
+    print(path.name, security.GetSecurityDescriptorOwner() == user)
 """
-OWNERS = (
-    "Get-Item $args[0], (Split-Path $args[0]) |"
-    " ForEach-Object { (Get-Acl $_.FullName).Owner }; whoami"
-)
 
 
 class OwnershipTests(unittest.TestCase):
@@ -46,25 +49,12 @@ class OwnershipTests(unittest.TestCase):
     def test_new_files_belong_to_the_user(self):
         """Only tells the difference in a process with administrator rights."""
         directory = self.enterContext(tempfile.TemporaryDirectory())
-        subprocess.run([sys.executable, "-c", CREATE, directory], check=True)
-
-        script = Path(directory, "owners.ps1")
-        script.write_text(OWNERS, encoding="ascii")
         result = subprocess.run(
-            [
-                "powershell.exe",
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                str(script),
-                str(Path(directory, "private", "key")),
-            ],
+            [sys.executable, "-c", CREATE, directory],
             capture_output=True,
             text=True,
-            check=True,
+            check=False,
         )
 
-        file, folder, user = result.stdout.split("\n")[:3]
-        self.assertEqual(file.strip().casefold(), user.strip().casefold())
-        self.assertEqual(folder.strip().casefold(), user.strip().casefold())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["key True", "private True"])

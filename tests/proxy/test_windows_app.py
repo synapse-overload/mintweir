@@ -394,6 +394,7 @@ class LogTests(unittest.TestCase):
             path.read_text(encoding="utf-8") for path in self.path.parent.iterdir()
         )
 
+    @unittest.skipUnless(os.name == "nt", "elsewhere, an open file can be renamed")
     def test_someone_reading_the_log_loses_no_older_one(self):
         self.handler.maxBytes = 100
         for number in range(4):
