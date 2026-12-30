@@ -8,6 +8,7 @@ import signal
 import socket
 import subprocess
 import sys
+import sysconfig
 from typing import Any
 
 from mintweir.proxy.address import HOST, port_unavailable
@@ -26,6 +27,22 @@ def set_proxy_runtime(environment: dict[str, str], key: str) -> None:
     # Only this process may report to systemd, and take a port from it.
     for name in ("NOTIFY_SOCKET", "LISTEN_PID", "LISTEN_FDS", "LISTEN_FDNAMES"):
         environment.pop(name, None)
+
+
+def python_command(program: str) -> list[str]:
+    """Return the command that runs a program in this environment's Python.
+
+    In a virtual environment on Windows, python.exe only starts the real one.
+    Ending it would leave the real one running for a moment, with its files and
+    port, so that one is started directly. It still has to process the .pth files
+    of the environment (e.g. pywin32).
+    """
+    if sys.platform == "win32":
+        activate = "import site, sys; site.addsitedir(sys.argv.pop(1)); "
+        base: str = sys._base_executable  # type: ignore[attr-defined]
+        return [base, "-c", activate + program, sysconfig.get_path("purelib")]
+    else:
+        return [sys.executable, "-c", program]
 
 
 def server_arguments(config_path: Path, port: int) -> list[str]:

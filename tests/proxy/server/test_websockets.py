@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import sys
 from tempfile import TemporaryDirectory
 import time
 from typing import override
@@ -183,6 +182,7 @@ class MiddlewareTests(unittest.IsolatedAsyncioTestCase):
 class ProxyServer:
     """The real entry point, in its own process, with a synthetic upstream."""
 
+    SERVED_ROUTES = "from mintweir.proxy.server import main; main.main()"
     # Without the control in client_routes, to test the one behind it.
     EVERY_ROUTE = (
         "from mintweir.proxy.server import client_routes, main;"
@@ -218,15 +218,12 @@ class ProxyServer:
         }
         log = Path(folder, "log")
         self.log = self.test.enterContext(log.open("w+", encoding="utf-8"))
-        program = (
-            ("-c", self.EVERY_ROUTE)
-            if every_route
-            else ("-m", "mintweir.proxy.server.main")
-        )
+        program = self.EVERY_ROUTE if every_route else self.SERVED_ROUTES
         with proxy_process.own_port(port) as listener:
             server = subprocess.Popen(
                 [
-                    *(sys.executable, *program, "--config", str(config)),
+                    *proxy_process.python_command(program),
+                    *("--config", str(config)),
                     *("--host", "127.0.0.1", "--port", str(port)),
                 ],
                 cwd=folder,
