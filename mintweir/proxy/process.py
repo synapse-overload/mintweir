@@ -37,11 +37,18 @@ def python_command(program: str) -> list[str]:
     Ending it would leave the real one running for a moment, with its files and
     port, so that one is started directly. It still has to process the .pth files
     of the environment (e.g. pywin32).
+
+    "-I" and the order of sys.path keep out what the user has installed or set for
+    their own Python: the server holds the Azure key and needs the exact
+    dependencies that it was tested with.
     """
     if sys.platform == "win32":
-        activate = "import site, sys; site.addsitedir(sys.argv.pop(1)); "
+        activate = (
+            "import site, sys; sys.path.insert(0, sys.argv.pop(1)); "
+            "site.addsitedir(sys.path[0]); "
+        )
         base: str = sys._base_executable  # type: ignore[attr-defined]
-        return [base, "-c", activate + program, sysconfig.get_path("purelib")]
+        return [base, "-I", "-c", activate + program, sysconfig.get_path("purelib")]
     else:
         return [sys.executable, "-c", program]
 

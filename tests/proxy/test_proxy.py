@@ -986,7 +986,8 @@ class ProxyTests(unittest.TestCase):
 
         args, kwargs = run.call_args
 
-        self.assertIn("mintweir.proxy.server.main", args[0][2])
+        program = " ".join(args[0][1 : args[0].index("--num_workers")])
+        self.assertIn("mintweir.proxy.server.main", program)
         self.assert_one_worker(args[0][3:])
         self.assertEqual(args[0][-4:], ["--host", "127.0.0.1", "--port", "4012"])
         self.assertNotIn("fake-upstream", args[0])

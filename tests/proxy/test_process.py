@@ -5,6 +5,8 @@ from pathlib import Path
 import socket
 import subprocess
 import sys
+import sysconfig
+import tempfile
 from typing import override
 import unittest
 import urllib.request
@@ -84,6 +86,52 @@ class PortTests(PortCase):
         self.assertEqual(address.launch_port(port), port)
         with proxy_process.own_port(port):
             self.assert_taken(port)
+
+
+@unittest.skipUnless(os.name == "nt", "elsewhere, systemd gives the server its own")
+class IsolationTests(unittest.TestCase):
+    """The server holds the Azure key, so it runs the locked dependencies only."""
+
+    PROGRAM = "import httpx; print(httpx.__file__)"
+
+    def test_the_users_own_packages_and_settings_are_not_used(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        version = f"Python{sys.version_info.major}{sys.version_info.minor}"
+        user_site = folder / "Python" / version / "site-packages"
+        user_site.mkdir(parents=True)
+        for directory in (user_site, folder):
+            (directory / "httpx.py").write_text("", encoding="utf-8")
+
+        for name, value in (
+            ("APPDATA", folder),
+            ("PYTHONPATH", folder),
+            ("PYTHONHOME", folder),
+        ):
+            with self.subTest(name):
+                result = subprocess.run(
+                    proxy_process.python_command(self.PROGRAM),
+                    env=dict(os.environ) | {name: str(value)},
+                    cwd=folder,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(
+                    Path(result.stdout.strip()).is_relative_to(
+                        sysconfig.get_path("purelib")
+                    ),
+                    result.stdout,
+                )
+
+    def test_the_environments_packages_come_first(self):
+        result = subprocess.run(
+            proxy_process.python_command("print(sys.path[0])"),
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(result.stdout.strip(), sysconfig.get_path("purelib"))
 
 
 class ServerTests(PortCase):
