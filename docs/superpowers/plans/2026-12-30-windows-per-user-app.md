@@ -78,14 +78,21 @@
 class State:
     port: int
     running: bool
-    since: float | None      # time.time() of the current server's start
+    since: float | None  # time.time() of the current server's start
     restarts: int
-    problem: str | None      # why the last start failed; never a key
+    problem: str | None  # why the last start failed; never a key
+
 
 class Supervisor:
-    def __init__(self, port: int, spawn: Callable[[], subprocess.Popen[bytes]], *, delay: float = 10) -> None: ...
-    def run(self) -> None: ...      # returns after stop()
-    def stop(self) -> None: ...     # from any thread
+    def __init__(
+        self,
+        port: int,
+        spawn: Callable[[], subprocess.Popen[bytes]],
+        *,
+        delay: float = 10,
+    ) -> None: ...
+    def run(self) -> None: ...  # returns after stop()
+    def stop(self) -> None: ...  # from any thread
     def restart(self) -> None: ...  # from any thread; at once, not counted
     def state(self) -> State: ...
 ```
