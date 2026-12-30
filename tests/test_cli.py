@@ -86,6 +86,8 @@ FLAGS: dict[str, dict[str, Any]] = {
     "start": CLIENT | {"--credentials": None, "--runtime-dir": None},
     "check": CLIENT | {"--credentials": None},
     "status": CLIENT,
+    # Its subcommands have none, because the app has one state directory.
+    "service": {},
     "launch": STATE | {"--home": None, "--port": 0, "--credentials": None},
 }
 

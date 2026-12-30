@@ -7,7 +7,7 @@ from mintweir.foundry import firewall as foundry_firewall
 from mintweir.foundry import keys, sync
 from mintweir.foundry.account import AccountSelection
 from mintweir.foundry.azure import FoundryError
-from mintweir.proxy import credentials, service
+from mintweir.proxy import credentials, service, windows_app
 from mintweir.proxy.address import base_url
 from mintweir.setup.plan import OfflinePlan, Plan
 from mintweir.shared import paths, settings, system_state
@@ -99,6 +99,16 @@ def _save_local(port: int) -> None:
 
 def _report(port: int) -> None:
     program = "mintweir"
+    if windows_app.available():
+        print("\nStarting the proxy; this can take a minute...", flush=True)
+        windows_app.restart(port)
+        print(
+            f"Setup is complete. The proxy listens on {base_url(port)}, and starts "
+            "whenever you sign in.\n"
+            f"Now run '{program} configure' to add the models to Copilot CLI."
+        )
+        return
+
     if system_state.in_use():
         print("\nStarting the service; this can take a minute...", flush=True)
         started = service.restart(port)

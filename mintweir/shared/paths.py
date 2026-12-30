@@ -103,6 +103,11 @@ def telemetry() -> Path:
     return state_root() / ".local" / "telemetry"
 
 
+def logs() -> Path:
+    """Return the directory of the log that the Windows app writes."""
+    return state_root() / ".local" / "logs"
+
+
 def runtime_directory(prefix: str) -> TemporaryDirectory[str]:
     """Create a private directory for files that only matter to this process.
 

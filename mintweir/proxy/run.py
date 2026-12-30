@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 
-from mintweir.proxy import credentials
+from mintweir.proxy import credentials, windows_app
 from mintweir.proxy.check import get_json
 from mintweir.proxy.config import prepare_proxy, write_config
 from mintweir.proxy.process import (
@@ -19,7 +19,7 @@ from mintweir.proxy.process import (
     stop_proxy,
 )
 from mintweir.proxy.server.main import STATUS_PATH
-from mintweir.shared import paths
+from mintweir.shared import paths, settings
 
 
 @dataclass(frozen=True)
@@ -31,6 +31,12 @@ class StartOptions:
 
 def start(options: StartOptions) -> int:
     """Run LiteLLM in the foreground and return its exit status."""
+    if windows_app.holds_port() and options.port == settings.saved_port():
+        raise ValueError(
+            f"The installed app already serves on port {options.port}. To run the "
+            "proxy here instead, stop it with 'mintweir service stop'."
+        )
+
     config, environment = prepare_proxy(options.credentials)
 
     key_path = options.existing_proxy_key or credentials.default_key_path()

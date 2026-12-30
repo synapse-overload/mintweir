@@ -6,7 +6,7 @@ from pathlib import Path
 from mintweir.foundry import account as foundry_account
 from mintweir.foundry.account import AccountSelection, Target
 from mintweir.foundry.azure import FoundryError
-from mintweir.proxy import address, service
+from mintweir.proxy import address, service, windows_app
 from mintweir.shared import settings
 
 
@@ -132,8 +132,9 @@ def check_port(port: int) -> None:
 def _own_proxy_may_use(port: int) -> bool:
     """Whether an earlier setup chose this port, and its proxy may be running.
 
-    Only systemd can answer the second part. Without it, "mintweir start" finds
-    out, because it refuses to run on a port that it cannot open.
+    Only systemd or the Windows app can answer the second part. Without them,
+    "mintweir start" finds out, because it refuses to run on a port that it cannot
+    open.
     """
     try:
         if not settings.settings_path().exists() or settings.saved_port() != port:
@@ -141,4 +142,6 @@ def _own_proxy_may_use(port: int) -> bool:
     except ValueError:
         return False  # Setup is what repairs damaged settings.
 
+    if windows_app.available():
+        return windows_app.holds_port()
     return service.holds_port() or not service.available()

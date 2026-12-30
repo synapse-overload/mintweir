@@ -86,6 +86,7 @@ class Supervisor:
         """Replace the server at once, for example to use a new key."""
         with self._changed:
             self._restarting = True
+            self._problem = None
             self._changed.notify_all()
 
     def state(self) -> State:

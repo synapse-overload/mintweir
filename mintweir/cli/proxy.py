@@ -3,7 +3,7 @@
 from http.client import HTTPException
 import re
 import sys
-from typing import ClassVar, override
+from typing import Any, ClassVar, override
 
 import click
 from click.core import ParameterSource
@@ -25,6 +25,7 @@ from mintweir.cli.options import (
 from mintweir.proxy import check as proxy_check
 from mintweir.proxy import launch as proxy_launch
 from mintweir.proxy import run as proxy_run
+from mintweir.proxy import windows_app
 from mintweir.proxy.clients import configure as clients
 from mintweir.proxy.telemetry import replay as telemetry_replay
 from mintweir.proxy.telemetry import report as telemetry_report
@@ -252,6 +253,53 @@ def check(options: proxy_check.CheckOptions) -> None:
 def status(options: proxy_check.StatusOptions) -> None:
     """Show each deployment's rate-limit budget and queue."""
     proxy_check.status(options)
+
+
+class AppCommand(ProxyCommand):
+    """A command that only the installed app has."""
+
+    @override
+    def invoke(self, ctx: click.Context) -> Any:
+        try:
+            windows_app.check_available()
+        except ValueError as error:
+            raise click.ClickException(str(error)) from None
+        return super().invoke(ctx)
+
+
+class AppGroup(ProxyGroup):
+    command_class: type[click.Command] | None = AppCommand
+
+
+@commands.group("service", cls=AppGroup)
+def service() -> None:
+    """Control the installed app on Windows."""
+
+
+@service.command("start")
+def service_start() -> None:
+    """Start the proxy and wait until it answers."""
+    windows_app.start()
+    print("The proxy is running.")
+
+
+@service.command("stop")
+def service_stop() -> None:
+    """Stop the proxy until the next sign-in or start."""
+    print("Stopped." if windows_app.stop() else "The proxy was not running.")
+
+
+@service.command("restart")
+def service_restart() -> None:
+    """Restart the proxy, for example after a sync."""
+    windows_app.reload(settings.saved_port())
+    print("The proxy is running.")
+
+
+@service.command("status")
+def service_status() -> int:
+    """Show whether the proxy runs, and where its log is."""
+    return windows_app.show_status()
 
 
 class LaunchCommand(ProxyCommand):
