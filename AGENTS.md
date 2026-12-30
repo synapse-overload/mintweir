@@ -76,6 +76,7 @@ one that it should not know.
 | --- | --- |
 | `paths.py` | where the bundled files are and where state is kept; no other module builds these paths |
 | `private_files.py` | atomic private writes, link checks and file locks, for keys and other state |
+| `ownership.py` | on Windows, makes the user own what a window with administrator rights creates |
 | `settings.py` | the port and endpoint that setup saves, readable by users of a system-wide proxy |
 | `system_state.py` | who may read each file of a system-wide installation |
 | `upstream_credentials.py` | which files hold the upstream credentials and what makes them usable |

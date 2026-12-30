@@ -12,7 +12,7 @@ import shutil
 import sys
 
 from mintweir.proxy import windows_app
-from mintweir.shared import paths
+from mintweir.shared import ownership, paths
 from mintweir.shared.private_files import reject_links
 
 ENVIRONMENT_KEY = "Environment"
@@ -150,6 +150,7 @@ def main(arguments: list[str] | None = None) -> int:
         return 2
 
     windows_app.ignore_terminal()
+    ownership.own_new_files()
     try:
         return STEPS[arguments[0]]()
     except (OSError, ValueError) as error:
