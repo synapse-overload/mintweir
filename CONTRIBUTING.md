@@ -114,9 +114,10 @@ uv run packaging/windows/build_installer.py --nsis PATH_TO_MAKENSIS
   ends, which replaces SIGTERM.
 - **The NSIS script only copies files.** `proxy/windows_install.py` does everything else, above all editing
   `PATH`, because NSIS cuts off texts after 1024 characters.
-- **An upgrade moves the old version aside first.** If a program has one of its files open, that fails as a
-  whole and the old version stays complete. A command that merely runs does not prevent the upgrade, but may
-  fail afterwards and has to be started again. The next upgrade or the uninstaller deletes its files.
+- **An upgrade moves the old version aside first.** If a program has one of its files open or works in
+  one of its directories, as each server does, that fails as a whole and the old version stays complete. A
+  command that merely runs, such as `watch`, does not prevent the upgrade, but may fail afterwards. The next
+  upgrade or the uninstaller deletes its files.
 - **The marker file `mintweir-app` is copied last,** so that an interrupted installation can be told from a
   complete one, and repeated. Installing over a damaged one repairs it.
 
