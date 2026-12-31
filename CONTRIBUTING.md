@@ -104,8 +104,13 @@ proxy's state.
 uv run packaging/windows/build_installer.py --nsis PATH_TO_MAKENSIS
 ```
 
-- **One file** holds Python, the locked dependencies and the proxy, about 140 MB. It installs to
+- **One file** holds Python, the locked dependencies and the proxy, about 100 MB. It installs to
   `%LOCALAPPDATA%\Programs\MintWeir` for the current user.
+- **Only the sources are shipped.** Python compiles what the proxy uses at its first start, which therefore
+  takes about 15 seconds longer. Shipping both means 30,000 files instead of 18,000. Shipping only
+  compiled files would save as many, but error reports would lose their lines of code, the GPL would require a
+  separate offer of the sources, and LiteLLM would silently miss its guardrails and prompt integrations, which
+  this proxy does not use, because it looks for their `__init__.py` files.
 - **`proxy/windows_app.py` replaces systemd.** The app holds the port, restarts the server and writes the log.
   `mintweir service` and `setup` reach it through a named pipe (`proxy/control.py`).
 - **The app hands its listener to each server** through standard input, because Windows passes on no file

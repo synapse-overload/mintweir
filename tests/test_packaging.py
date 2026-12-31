@@ -58,3 +58,25 @@ class PayloadTests(unittest.TestCase):
         self.add("Lib/" + "b" * 167)
         with self.assertRaisesRegex(SystemExit, "171 characters"):
             self.script.check_payload(self.program)
+
+    def test_the_file_that_python_will_compile_counts_too(self):
+        """Python gives up silently if Windows refuses the path."""
+        compiled = importlib.util.cache_from_source("Lib/a.py")
+        room = self.script.LONGEST_PATH - len(compiled) + len("a")
+        self.add(f"Lib/{'a' * room}.py")
+        self.script.check_payload(self.program)
+
+        self.add(f"Lib/{'b' * (room + 1)}.py")
+        with self.assertRaisesRegex(SystemExit, "__pycache__.*171 characters"):
+            self.script.check_payload(self.program)
+
+    def test_only_sources_are_kept(self):
+        self.add("Lib/__pycache__/os.cpython-315.pyc")
+        self.add("Lib/site-packages/litellm/__pycache__/main.cpython-315.pyc")
+
+        self.script.remove_compiled(self.program)
+
+        self.assertEqual(
+            [path.name for path in self.program.rglob("*") if path.is_file()],
+            ["proxy_server.py"],
+        )
