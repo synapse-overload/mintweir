@@ -1,5 +1,6 @@
 """The setup command: flags, terminal screens, and what both of them configure."""
 
+import asyncio
 import contextlib
 from datetime import UTC, datetime
 import io
@@ -381,9 +382,17 @@ class ScreenTests(SetupTestCase):
         remaining = list(answers)
         run = Application.run
 
+        def give_up(application):
+            """Fail if a screen refuses its answer, such as a port just taken."""
+            late = TimeoutError("the screen still waits for an answer")
+            asyncio.get_running_loop().call_later(
+                20, lambda: application.exit(exception=late)
+            )
+
         def answer_and_run(application, *args, **options):
             self.assertTrue(remaining, "an unexpected screen appeared")
             pipe.send_text(remaining.pop(0))
+            application.pre_run_callables.append(lambda: give_up(application))
             return run(application, *args, **options)
 
         terminal = mock.Mock(isatty=lambda: True)
