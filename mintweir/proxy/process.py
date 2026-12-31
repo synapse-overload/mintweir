@@ -1,17 +1,19 @@
-"""The server's process, for start and launch: its port, environment and end."""
+"""The server's process: its port, environment and end."""
 
+import base64
 from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import os
 from pathlib import Path
 import signal
 import socket
 import subprocess
 import sys
+import sysconfig
 from typing import Any
 
-from mintweir.proxy.address import HOST, port_unavailable
-from mintweir.proxy.server.main import LISTENER_VARIABLE
+from mintweir.proxy.address import HOST, open_listener
+from mintweir.proxy.server.main import LISTENER_VARIABLE, STANDARD_INPUT
 from mintweir.shared import paths
 
 SERVER_MODULE = "mintweir.proxy.server.main"
@@ -26,6 +28,29 @@ def set_proxy_runtime(environment: dict[str, str], key: str) -> None:
     # Only this process may report to systemd, and take a port from it.
     for name in ("NOTIFY_SOCKET", "LISTEN_PID", "LISTEN_FDS", "LISTEN_FDNAMES"):
         environment.pop(name, None)
+
+
+def python_command(program: str) -> list[str]:
+    """Return the command that runs a program in this environment's Python.
+
+    In a virtual environment on Windows, python.exe only starts the real one.
+    Ending it would leave the real one running for a moment, with its files and
+    port, so that one is started directly. It still has to process the .pth files
+    of the environment (e.g. pywin32).
+
+    "-I" and the order of sys.path keep out what the user has installed or set for
+    their own Python: the server holds the Azure key and needs the exact
+    dependencies that it was tested with.
+    """
+    if sys.platform == "win32":
+        activate = (
+            "import site, sys; sys.path.insert(0, sys.argv.pop(1)); "
+            "site.addsitedir(sys.path[0]); "
+        )
+        base: str = sys._base_executable  # type: ignore[attr-defined]
+        return [base, "-I", "-c", activate + program, sysconfig.get_path("purelib")]
+    else:
+        return [sys.executable, "-c", program]
 
 
 def server_arguments(config_path: Path, port: int) -> list[str]:
@@ -62,23 +87,15 @@ def clean_exit_on_sigterm() -> Iterator[None]:
         signal.signal(signal.SIGTERM, previous)
 
 
-@contextmanager
-def own_port(port: int) -> Iterator[socket.socket | None]:
+def own_port(port: int) -> socket.socket:
     """Listen on the port before the server exists, which then takes it over.
 
     LiteLLM loads for up to a minute before it opens a port. Another user of
     this machine could take it first and receive the clients' key and prompts.
     Only listening prevents that: a port that is merely bound can be taken.
     Clients that connect early wait until the server answers.
-
-    Yields None on Windows, where a child cannot inherit the socket this way and
-    the server opens the port itself.
     """
-    if sys.platform != "win32":
-        with _systemd_listener(port) or _open_listener(port) as listener:
-            yield listener
-    else:
-        yield None
+    return _systemd_listener(port) or open_listener(port)
 
 
 def _systemd_listener(port: int) -> socket.socket | None:
@@ -102,53 +119,84 @@ def _systemd_listener(port: int) -> socket.socket | None:
     return listener
 
 
-def _open_listener(port: int) -> socket.socket:
-    listener = socket.socket()
-    try:
-        # A restart must not wait for the old connections to expire.
-        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        listener.bind((HOST, port))
-        listener.listen()
-    except OSError as error:
-        listener.close()
-        raise port_unavailable(port, error) from None
-    return listener
-
-
-def descriptors(listener: socket.socket | None) -> tuple[int, ...]:
-    return () if listener is None else (listener.fileno(),)
-
-
-def listener_variable(listener: socket.socket | None) -> dict[str, str]:
-    """Tell the server which descriptor to serve on; see LISTENER_VARIABLE."""
-    return {} if listener is None else {LISTENER_VARIABLE: str(listener.fileno())}
-
-
 def start_server(
     config: Path,
     port: int,
     environment: dict[str, str],
-    *,
-    command: Sequence[str] = (sys.executable, "-m", SERVER_MODULE),
     **options: Any,
 ) -> subprocess.Popen[bytes]:
     """Start LiteLLM on a port that it takes over from this process."""
     with own_port(port) as listener:
+        return spawn_server(listener, config, port, environment, **options)
+
+
+def spawn_server(
+    listener: socket.socket,
+    config: Path,
+    port: int,
+    environment: dict[str, str],
+    *,
+    command: Sequence[str] | None = None,
+    **options: Any,
+) -> subprocess.Popen[bytes]:
+    """Start LiteLLM on a listener, of which the caller keeps its own copy.
+
+    A caller that keeps it open can start one server after another, and the port
+    is never free in between. On Windows the listener arrives through standard
+    input, whatever the caller chose for that.
+    """
+    arguments = server_arguments(config, port)
+    options = {"cwd": paths.IMPORT_ROOT} | options
+
+    if sys.platform == "win32":
+        options["stdin"] = subprocess.PIPE
+        command = command or python_command(f"from {SERVER_MODULE} import main; main()")
+        process = subprocess.Popen(
+            [*command, *arguments],
+            env=environment | {LISTENER_VARIABLE: STANDARD_INPUT},
+            **options,
+        )
+        _hand_over(listener, process)
+        return process
+    else:
+        descriptor = listener.fileno()
         return subprocess.Popen(
-            [*command, *server_arguments(config, port)],
-            env=environment | listener_variable(listener),
-            cwd=paths.IMPORT_ROOT,
-            pass_fds=descriptors(listener),
+            [*(command or (sys.executable, "-m", SERVER_MODULE)), *arguments],
+            env=environment | {LISTENER_VARIABLE: str(descriptor)},
+            pass_fds=(descriptor,),
             **options,
         )
 
 
+if sys.platform == "win32":
+
+    def _hand_over(listener: socket.socket, process: subprocess.Popen[bytes]) -> None:
+        """Send the server a copy of the listener that only it can open.
+
+        Its standard input stays open afterwards: the server ends when it closes.
+        """
+        assert process.stdin is not None
+        try:
+            process.stdin.write(base64.b64encode(listener.share(process.pid)) + b"\n")
+            process.stdin.flush()
+        except OSError:
+            # It ended already; whoever waits for it reports that.
+            process.kill()
+
+
 def stop_proxy(process: subprocess.Popen[bytes]) -> None:
-    """Terminate the proxy, killing it if it has not exited after 5 seconds."""
+    """Ask the proxy to end, killing it if it has not exited after 5 seconds."""
+    if sys.platform == "win32":
+        # The request to end; see _end_with_parent in server/main.py. terminate()
+        # would kill it at once here. A server that has ended breaks the pipe.
+        if process.stdin is not None:
+            with suppress(OSError):
+                process.stdin.close()
+
     if process.poll() is not None:
         return
-
-    process.terminate()
+    if sys.platform != "win32":
+        process.terminate()
     try:
         process.wait(timeout=5)
     except subprocess.TimeoutExpired:

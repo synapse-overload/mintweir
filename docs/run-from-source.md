@@ -1,6 +1,6 @@
 # Run from the source code
 
-For Windows, macOS, and Linux systems without a [package](../README.md#install), and to try a
+For macOS and Linux systems without a [package](../README.md#install), and on any system to try a
 change to the code. Everything else in the [README](../README.md) applies here too.
 
 Install [uv](https://docs.astral.sh/uv/) (0.13.15 or newer), clone this repository and work from

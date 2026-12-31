@@ -15,6 +15,7 @@ from unittest import mock
 from prompt_toolkit.application import Application, create_app_session
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
+from prompt_toolkit.styles import default_ui_style, merge_styles
 
 from mintweir.cli import foundry as foundry_cli
 from mintweir.cli import proxy as proxy_cli
@@ -27,7 +28,8 @@ from mintweir.proxy import address
 from mintweir.proxy import config as proxy_config
 from mintweir.proxy import credentials as proxy_credentials
 from mintweir.proxy import run as proxy_run
-from mintweir.setup import command
+from mintweir.setup import command, screens
+from mintweir.setup.plan import Plan
 from mintweir.shared import paths, settings
 from mintweir.shared import snapshot as deployment_snapshot
 
@@ -40,8 +42,8 @@ MY_IP = "8.8.8.8"
 ACCOUNT = ("--subscription", SUB, "--resource-group", "rg", "--name", "my-foundry")
 
 ENTER, TAB, DOWN, CANCEL = "\r", "\t", "\x1b[B", "\x1b[C\r"
-# Select the marked entry of a list, then press the button.
-PICK = ENTER + TAB + ENTER
+# Take the highlighted entry of a list.
+PICK = ENTER
 # Leave the text field, then press the button.
 ACCEPT = ENTER + ENTER
 
@@ -493,6 +495,114 @@ class ScreenTests(SetupTestCase):
         self.assertEqual(status, 0, output)
         self.assertIn("skipping the firewall", output)
         self.assertEqual(self.azure.writes, [])
+
+
+class LookTests(unittest.TestCase):
+    """What the user sees while answering."""
+
+    OPTIONS = (("a", "First"), ("b", "The second, longer one"), ("c", "Third"))
+
+    def show(self, keys, ask):
+        """Run a screen; returns its answer and the lines of its last picture.
+
+        A line is a list of (character, foreground, background). Each key waits for
+        the picture before it, because keys that arrive together share one.
+        """
+        remaining = list(keys)
+        pictures = []
+        style = merge_styles([default_ui_style(), screens.STYLE])
+        run = Application.run
+
+        def draw(application):
+            screen = application.renderer.last_rendered_screen
+            if screen is None:
+                return  # The screen was answered and is gone.
+
+            lines = []
+            size = application.output.get_size()
+            for y in range(size.rows):
+                cells = [screen.data_buffer[y][x] for x in range(size.columns)]
+                looks = [style.get_attrs_for_style_str(cell.style) for cell in cells]
+                lines.append(
+                    [
+                        (cell.char, look.color, look.bgcolor)
+                        for cell, look in zip(cells, looks, strict=True)
+                    ]
+                )
+            pictures.append(lines)
+            if remaining:
+                pipe.send_text(remaining.pop(0))
+
+        def watch_and_run(application, *args, **options):
+            application.after_render += draw
+            return run(application, *args, **options)
+
+        with (
+            mock.patch.object(Application, "run", watch_and_run),
+            create_pipe_input() as pipe,
+            create_app_session(input=pipe, output=DummyOutput()),
+        ):
+            answer = ask()
+        return answer, pictures[-1]
+
+    def choose(self, keys):
+        return self.show(keys, lambda: screens._choose("Which?", self.OPTIONS, "a"))
+
+    @staticmethod
+    def background(lines, text):
+        """Return the colors behind a text."""
+        for line in lines:
+            characters = "".join(character for character, _, _ in line)
+            if (start := characters.find(text)) >= 0:
+                colors = [background for _, _, background in line]
+                return set(colors[start : start + len(text)])
+        raise AssertionError(f"{text} is not shown")
+
+    def test_the_highlighted_entry_is_the_answer(self):
+        for keys, answer in (
+            ([ENTER], "a"),
+            ([DOWN, ENTER], "b"),
+            ([DOWN, DOWN, ENTER], "c"),
+            ([DOWN, TAB, ENTER], "b"),
+        ):
+            with self.subTest(keys=keys):
+                self.assertEqual(self.choose(keys)[0], answer)
+
+    def test_the_highlighted_entry_is_a_bar_of_its_own_color(self):
+        _, lines = self.choose([DOWN, ENTER])
+
+        bar = self.background(lines, "(*) The second, longer one ")
+        self.assertEqual(len(bar), 1)
+        self.assertNotEqual(bar, self.background(lines, "( ) First"))
+        self.assertNotEqual(bar, self.background(lines, "( ) Third"))
+
+    def test_the_bar_moves_to_the_button_with_the_focus(self):
+        _, listed = self.choose([DOWN, ENTER])
+        _, pressed = self.choose([DOWN, TAB, ENTER])
+
+        entry, focus = "(*) The second", self.background(listed, "(*) The second")
+        self.assertEqual(self.background(pressed, "Next"), focus)
+        self.assertNotEqual(self.background(pressed, entry), focus)
+        # The choice can still be seen.
+        self.assertNotEqual(
+            self.background(pressed, entry), self.background(pressed, "( ) Third")
+        )
+
+    def test_buttons_are_blocks_without_brackets(self):
+        def confirm():
+            target = foundry_account.Target(SUB, "rg", "my-foundry")
+            screens._confirm(Plan(target, 4100, update_firewall=False))
+
+        for _, lines in (self.choose([TAB, ENTER]), self.show([ENTER], confirm)):
+            brackets = [
+                (foreground, background)
+                for line in lines
+                for character, foreground, background in line
+                if character in "<>"
+            ]
+            self.assertEqual(len(brackets), 4)
+            for foreground, background in brackets:
+                self.assertEqual(foreground, background)
 
 
 if __name__ == "__main__":

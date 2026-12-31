@@ -8,9 +8,16 @@ answers become a Plan that the caller applies.
 from collections.abc import Sequence
 from typing import override
 
+from prompt_toolkit.application import Application, get_app
 from prompt_toolkit.document import Document
-from prompt_toolkit.shortcuts import input_dialog, radiolist_dialog, yes_no_dialog
+from prompt_toolkit.filters import has_focus
+from prompt_toolkit.key_binding import KeyBindings, KeyPressEvent
+from prompt_toolkit.layout import HSplit, Layout
+from prompt_toolkit.shortcuts import input_dialog, yes_no_dialog
+from prompt_toolkit.styles import Style
+from prompt_toolkit.utils import get_cwidth
 from prompt_toolkit.validation import ValidationError, Validator
+from prompt_toolkit.widgets import Button, Dialog, Label, RadioList
 
 from mintweir.foundry import account as foundry_account
 from mintweir.foundry import azure, login
@@ -21,6 +28,23 @@ from mintweir.setup.plan import Plan, SetupOptions, check_port, port_value
 from mintweir.shared import settings
 
 TITLE = "Foundry proxy setup"
+
+# What has the focus is a bar in one color, whether an entry or a button. The library
+# gives entries no color of their own. It also draws buttons as "<  Next  >", whose
+# brackets are hidden here in the color behind them.
+STYLE = Style.from_dict(
+    {
+        "button": "bg:#cccccc",
+        "button.arrow": "#cccccc",
+        "button.focused button": "bg:#aa0000 #ffffff",
+        "button.focused button.arrow": "#aa0000",
+        "radio-selected": "bg:#cccccc",
+        "focused-list radio-selected": "bg:#aa0000 #ffffff",
+    }
+)
+
+# Longer lists show where they are; for a short one a scrollbar is only in the way.
+LONG_LIST = 10
 
 SIGN_IN_METHODS = (
     ("device-code", "Enter a code in a browser on any device (also over SSH)"),
@@ -52,13 +76,57 @@ def ask(options: SetupOptions) -> Plan | None:
 
 
 def _choose(text: str, options: Sequence[tuple[str, str]], default: str) -> str:
-    """Let the user pick one of the (value, label) options."""
-    answer = radiolist_dialog(
-        title=TITLE,
-        text=f"{text}\n\nArrow keys move, Enter selects, Tab reaches the buttons.",
-        values=options,
+    """Let the user pick one of the (value, label) options.
+
+    The library's own dialog has a highlighted entry and, apart from it, a chosen
+    one. Here they are the same, so that "Next" takes what the user sees.
+    """
+    width = max(get_cwidth(label) for _, label in options) + 1
+    padded = [
+        (value, label + " " * (width - get_cwidth(label))) for value, label in options
+    ]
+    entries = RadioList(
+        padded,
         default=default,
-        ok_text="Next",
+        select_on_focus=True,
+        show_cursor=False,
+        show_scrollbar=len(options) > LONG_LIST,
+    )
+
+    def accept() -> None:
+        get_app().exit(result=entries.current_value)
+
+    keys = KeyBindings()
+
+    @keys.add("enter", filter=has_focus(entries), eager=True)
+    def _(event: KeyPressEvent) -> None:
+        accept()
+
+    def list_style() -> str:
+        return "class:focused-list" if get_app().layout.has_focus(entries) else ""
+
+    help_text = "Arrow keys choose, Enter goes on, Tab reaches the buttons."
+    dialog = Dialog(
+        title=TITLE,
+        body=HSplit(
+            [
+                Label(f"{text}\n\n{help_text}", dont_extend_height=True),
+                HSplit([entries], style=list_style),
+            ],
+            padding=1,
+        ),
+        buttons=[
+            Button("Next", accept),
+            Button("Cancel", lambda: get_app().exit(result=None)),
+        ],
+        with_background=True,
+    )
+    answer = Application[str | None](
+        layout=Layout(dialog),
+        key_bindings=keys,
+        style=STYLE,
+        mouse_support=True,
+        full_screen=True,
     ).run()
     if answer is None:
         raise Cancelled
@@ -152,6 +220,7 @@ def _port() -> int:
         default=str(default),
         validator=_PortValidator(),
         ok_text="Next",
+        style=STYLE,
     ).run()
     if answer is None:
         raise Cancelled
@@ -180,6 +249,7 @@ def _firewall(options: SetupOptions, target: Target) -> bool:
             f"The account's firewall does not admit this machine ({address}).\n"
             "Add its address? The rules of other machines stay as they are."
         ),
+        style=STYLE,
     ).run()
     return add
 
@@ -198,6 +268,7 @@ def _confirm(plan: Plan) -> None:
         ),
         yes_text="Set up",
         no_text="Cancel",
+        style=STYLE,
     ).run()
     if not confirmed:
         raise Cancelled

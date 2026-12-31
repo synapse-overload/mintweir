@@ -30,6 +30,7 @@ from mintweir.setup import apply as setup_apply
 from mintweir.setup.plan import check_port
 from mintweir.shared import paths, private_files, settings, system_state
 from mintweir.shared import snapshot as deployment_snapshot
+from tests.helpers import run_cli
 
 PACKAGING = Path(__file__).resolve().parents[2] / "packaging" / "systemd"
 ENDPOINT = "https://my-foundry.openai.azure.com/openai/v1"
@@ -398,45 +399,8 @@ if sys.platform != "win32":
 
             self.assertFalse(environment.keys() & {"NOTIFY_SOCKET", *names})
 
-    class PortTests(unittest.TestCase):
-        """Who receives a connection between the start and the first answer."""
-
-        def assert_taken(self, port):
-            """No other program can listen there, however it asks."""
-            with socket.socket() as thief:
-                thief.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-                with self.assertRaises(OSError):
-                    thief.bind((address.HOST, port))
-
-        def test_the_port_is_taken_before_the_server_exists(self):
-            port = address.launch_port(0)
-
-            with proxy_process.own_port(port) as listener:
-                assert listener is not None
-                self.assert_taken(port)
-                self.assertEqual(listener.getsockname(), (address.HOST, port))
-
-        def test_a_port_in_use_is_refused(self):
-            with socket.create_server((address.HOST, 0)) as other:
-                port = other.getsockname()[1]
-                with (
-                    self.assertRaisesRegex(ValueError, "Cannot bind"),
-                    proxy_process.own_port(port),
-                ):
-                    self.fail("The port belongs to another program.")
-
-        def test_a_port_is_free_again_as_soon_as_its_program_stops(self):
-            with socket.create_server((address.HOST, 0)) as stopped:
-                port = stopped.getsockname()[1]
-                client = socket.create_connection((address.HOST, port))
-                served, _ = stopped.accept()
-                # The side that closes first keeps the address for a minute.
-                served.close()
-                client.close()
-
-            self.assertEqual(address.launch_port(port), port)
-            with proxy_process.own_port(port):
-                self.assert_taken(port)
+    class SystemdPortTests(unittest.TestCase):
+        """The port that systemd holds for the service."""
 
         def systemd_socket(self, **variables):
             """Pass a socket as systemd does; returns its port."""
@@ -453,9 +417,7 @@ if sys.platform != "win32":
             descriptor, port = self.systemd_socket()
 
             with proxy_process.own_port(port) as listener:
-                assert listener is not None
                 self.assertEqual(listener.fileno(), descriptor)
-                self.assertEqual(proxy_process.descriptors(listener), (descriptor,))
 
         def test_a_socket_on_another_port_is_refused(self):
             _, port = self.systemd_socket()
@@ -481,14 +443,8 @@ if sys.platform != "win32":
 
 
 class CommandTests(unittest.TestCase):
-    def run_cli(self, *argv):
-        output, errors = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
-            status = cli.main(list(argv))
-        return status, output.getvalue(), errors.getvalue()
-
     def test_one_command_offers_every_subcommand(self):
-        status, output, _ = self.run_cli("--help")
+        status, output, _ = run_cli("--help")
 
         self.assertEqual(status, 0)
         account, local = cli.foundry.commands.commands, cli.proxy.commands.commands
@@ -497,7 +453,7 @@ class CommandTests(unittest.TestCase):
             self.assertRegex(output, rf"(?m)^  {name} +\w")
 
     def test_a_missing_command_shows_the_list(self):
-        status, output, errors = self.run_cli()
+        status, output, errors = run_cli()
 
         self.assertEqual((status, output), (2, ""))
         self.assertIn("setup", errors)
@@ -515,7 +471,7 @@ class CommandTests(unittest.TestCase):
         return (PACKAGING.parent / "mintweir.sh").read_text(encoding="utf-8")
 
     def test_an_unknown_command_is_refused(self):
-        status, output, errors = self.run_cli("bogus")
+        status, output, errors = run_cli("bogus")
 
         self.assertEqual((status, output), (2, ""))
         self.assertIn("bogus", errors)

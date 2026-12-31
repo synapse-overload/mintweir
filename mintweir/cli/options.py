@@ -16,7 +16,7 @@ from typing import Any, ClassVar, override
 import click
 
 from mintweir.foundry.account import name_value
-from mintweir.shared import paths
+from mintweir.shared import ownership, paths
 
 type Decorator = Callable[[Callable[..., Any]], Callable[..., Any]]
 
@@ -78,6 +78,7 @@ class CommandGroup(click.Group):
 
 def run(group: click.Group, argv: list[str] | None, program: str) -> int:
     """Run one command and return the exit status."""
+    ownership.own_new_files()
     # Given explicitly, because on Windows Click expands wildcards and variables
     # in arguments that it reads itself, also in those meant for Copilot.
     arguments = sys.argv[1:] if argv is None else argv

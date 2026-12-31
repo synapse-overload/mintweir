@@ -54,7 +54,8 @@ To change the code instead, start with [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Packages exist for Debian 13, Ubuntu 24.04 and 26.04, Fedora 45 and openSUSE Leap 16.1, on x86-64
 and arm64 (such as a Raspberry Pi with a 64-bit system). They contain everything, including Python.
-On Windows, macOS and other systems, [run the proxy from its source code](docs/run-from-source.md).
+For Windows 10 and 11 there is [an installer](#windows). On macOS and other systems,
+[run the proxy from its source code](docs/run-from-source.md).
 
 Download **both** files for your system. These links always lead to the
 [latest release](https://github.com/synapse-overload/mintweir/releases/latest):
@@ -99,6 +100,49 @@ it is [set up](#set-up-a-machine).
   `mintweir` file is needed.
 - **Remove:** remove both packages with `apt`, `dnf` or `zypper`. The keys and settings stay in
   `/var/lib/mintweir` until you delete that directory; `apt purge` deletes it for you.
+
+### Windows
+
+Download [MintWeir-setup.exe](https://github.com/synapse-overload/mintweir/releases/latest/download/MintWeir-setup.exe)
+and run it. It installs for your user only, needs no administrator rights and contains everything,
+including Python. Then open a **new** terminal and [set up the machine](#set-up-a-machine).
+
+- **"Windows protected your PC":** the installer is [not signed yet](#code-signing-policy), and Windows
+  warns about new files that few people have downloaded. To check yours first, compare the output of
+  `Get-FileHash MintWeir-setup.exe` in PowerShell with
+  [SHA256SUMS](https://github.com/synapse-overload/mintweir/releases/latest/download/SHA256SUMS). Then
+  choose **More info** and **Run anyway**. Smart App Control or your organization may still block it.
+- **Upgrade:** run a newer installer. Settings, keys and the port stay, and a running proxy restarts. End
+  `mintweir launch` and `mintweir start` in your terminals first: the installer stops if they still run.
+  Running the installer once more also repairs a damaged installation.
+- **Remove:** in the Windows settings, under **Apps**. It asks whether to delete your keys and settings
+  too, and keeps them unless you say so. The rest is up to you:
+  - the `litellm` entries in `~/.copilot/providers.json`, and the two `foundry` files in `~/.codex`;
+  - in the Azure portal, the firewall rule for this PC, under **Networking** of the account;
+  - the Azure key, which stays valid. To replace it, run `mintweir rotate-key --slot key1 --yes`
+    [before you remove MintWeir](#operations), or regenerate it in the portal. Other clients that use it
+    then need the new one.
+- **Arm:** the installer is for x64. Windows 11 on Arm can emulate that, but nobody has tested it.
+
+**The rest of this README is written for the Linux packages.** On Windows:
+
+| Where it says | Use |
+| --- | --- |
+| `sudo mintweir ...` | `mintweir ...`, in an ordinary terminal |
+| `sudo systemctl restart mintweir` | `mintweir service restart` |
+| `sudo systemctl stop mintweir.socket mintweir` | `mintweir service stop`, until you next sign in |
+| `sudo journalctl -u mintweir` | the file that `mintweir service status` names |
+| `/var/lib/mintweir` | `%LOCALAPPDATA%\mintweir` |
+| `/usr/lib/mintweir/lib/python3.15/site-packages` | `%LOCALAPPDATA%\Programs\MintWeir\Lib\site-packages` |
+| the group `mintweir-users` | nothing: the proxy is yours alone |
+
+After `mintweir setup`, the proxy starts without a window whenever you sign in. To prevent that, turn
+`MintWeir` off in Task Manager under **Startup apps**. The proxy keeps its port for as long as you are
+signed in, also while it restarts. Two limits come from running as your user:
+
+- Every program that you run can read the saved Azure key and sign-in.
+- While you are signed out, another user of the PC could listen on the port. Two people who use
+  MintWeir on one PC need different ports.
 
 ## Bootstrap a fresh subscription
 
@@ -587,6 +631,23 @@ checkout. A copy installed from the Python wheel keeps them under:
 
 - Linux and macOS: `$XDG_STATE_HOME/mintweir`, by default
   `~/.local/state/mintweir`.
-- Windows: `%LOCALAPPDATA%\mintweir`.
+- Windows: `%LOCALAPPDATA%\mintweir`, like the app.
 
 Nothing is moved from one place to the other.
+
+## Code signing policy
+
+Releases are not signed yet. We plan to apply to [SignPath Foundation](https://signpath.org), which signs
+open source projects for free. This policy applies once it has accepted the project:
+
+- Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
+  [SignPath Foundation](https://signpath.org).
+- **What is signed:** `MintWeir-setup.exe`, its uninstaller and `mintweir.exe`, as built from this
+  repository by the [Packages workflow](.github/workflows/packages.yml). The bundled Python and libraries
+  come from their own projects and are not signed by us.
+- **Committers, reviewers and approvers:** the
+  [maintainers](https://github.com/synapse-overload/mintweir/graphs/contributors) of this repository.
+  Each release is approved by hand.
+- **Privacy:** this program will not transfer any information to other networked systems unless
+  specifically requested by the user or the person installing or operating it. Your prompts go to the Azure
+  account that you choose in `setup`, under [Microsoft's terms](https://www.microsoft.com/privacy/privacystatement).

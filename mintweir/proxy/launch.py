@@ -9,7 +9,6 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-import sysconfig
 from tempfile import TemporaryDirectory
 import time
 from typing import Any
@@ -21,7 +20,6 @@ from mintweir.proxy.clients.copilot import provider_entries
 from mintweir.proxy.config import models_for, prepare_proxy, write_config
 from mintweir.proxy.credentials import proxy_key
 from mintweir.proxy.process import (
-    SERVER_MODULE,
     clean_exit_on_sigterm,
     set_proxy_runtime,
     start_server,
@@ -166,21 +164,7 @@ def _spawn_proxy(
     options: dict[str, Any] = {"start_new_session": True}
 
     if sys.platform == "win32":
-        # Bypass the venv redirector but still process its site-packages .pth
-        # files (e.g. pywin32).
-        bootstrap = (
-            "import site, sys; site.addsitedir(sys.argv.pop(1)); "
-            f"from {SERVER_MODULE} import main; main()"
-        )
-        options = {
-            "creationflags": subprocess.CREATE_NEW_PROCESS_GROUP,
-            "command": [
-                sys._base_executable,  # type: ignore[attr-defined]
-                "-c",
-                bootstrap,
-                sysconfig.get_path("purelib"),
-            ],
-        }
+        options = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
 
     return start_server(
         config_path,

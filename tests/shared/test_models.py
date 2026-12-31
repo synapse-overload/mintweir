@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 from typing import override
 import unittest
@@ -117,7 +118,9 @@ class ModelListTests(unittest.TestCase):
         with (
             patch.object(Path, "read_bytes", side_effect=PermissionError),
             patch.object(system_state, "in_use", return_value=True),
-            self.assertRaisesRegex(ValueError, f"sudo chmod 644 {self.path}"),
+            self.assertRaisesRegex(
+                ValueError, re.escape(f"sudo chmod 644 {self.path}")
+            ),
         ):
             models.model_limits("gpt-test")
 

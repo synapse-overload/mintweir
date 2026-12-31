@@ -5,8 +5,8 @@ import contextlib
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
-import sys
 from tempfile import TemporaryDirectory
 import time
 from typing import override
@@ -20,8 +20,9 @@ from websockets.asyncio import client as websocket_client
 from websockets.exceptions import InvalidStatus
 
 from mintweir.proxy import process as proxy_process
-from mintweir.proxy.address import launch_port
+from mintweir.proxy.address import launch_port, open_listener
 from mintweir.proxy.server import websockets as foundry_websockets
+from tests.helpers import end_afterwards
 
 ROOT = Path(__file__).resolve().parents[3]
 PROXY_KEY = "sk-synthetic-local-only"
@@ -194,7 +195,10 @@ class ProxyServer:
         self.test = test
         self.azure_port = azure_port
 
-    async def start(self, *, every_route: bool = False) -> str:
+    async def start(
+        self, *, every_route: bool = False, held: socket.socket | None = None
+    ) -> str:
+        """Start it, on a listener that the test keeps or on a port of its own."""
         folder = self.test.enterContext(TemporaryDirectory())
         document = json.loads(json.dumps(CONFIG))
         document["model_list"][0]["litellm_params"]["api_base"] = (
@@ -202,7 +206,7 @@ class ProxyServer:
         )
         config = Path(folder, "config.json")
         config.write_text(json.dumps(document), encoding="utf-8")
-        port = launch_port(0)
+        port = held.getsockname()[1] if held else launch_port(0)
 
         # Settings of the person running the tests must not reach the server.
         kept = ("PATH", "SYSTEMROOT", "TEMP", "TMP", "LANG")
@@ -218,25 +222,24 @@ class ProxyServer:
         }
         log = Path(folder, "log")
         self.log = self.test.enterContext(log.open("w+", encoding="utf-8"))
-        program = (
-            ("-c", self.EVERY_ROUTE)
-            if every_route
-            else ("-m", "mintweir.proxy.server.main")
+        # Without a command of its own, it starts as it does for users.
+        command = (
+            proxy_process.python_command(self.EVERY_ROUTE) if every_route else None
         )
-        with proxy_process.own_port(port) as listener:
-            server = subprocess.Popen(
-                [
-                    *(sys.executable, *program, "--config", str(config)),
-                    *("--host", "127.0.0.1", "--port", str(port)),
-                ],
+        own = contextlib.nullcontext(held) if held else proxy_process.own_port(port)
+        with own as listener:
+            server = proxy_process.spawn_server(
+                listener,
+                config,
+                port,
+                environment,
+                command=command,
                 cwd=folder,
-                env=environment | proxy_process.listener_variable(listener),
                 stdout=self.log,
                 stderr=subprocess.STDOUT,
-                pass_fds=proxy_process.descriptors(listener),
             )
-        self.test.addCleanup(server.wait)
-        self.test.addCleanup(server.kill)
+        self.process = server
+        end_afterwards(self.test, server)
 
         address = f"127.0.0.1:{port}"
         headers = {"Authorization": f"Bearer {PROXY_KEY}"}
@@ -288,6 +291,15 @@ class ServerTests(OriginCase):
         # Nor is the HTTP route that would make LiteLLM open one to Azure.
         self.assertEqual((await self.create_session(address)).status_code, 404)
         self.assertEqual(self.azure.requests, [])
+
+    async def test_another_server_takes_over_from_one_that_was_killed(self):
+        server = ProxyServer(self, self.azure.port)
+        with open_listener(0) as held:
+            first = await server.start(held=held)
+            server.process.kill()
+            server.process.wait()
+
+            self.assertEqual(await server.start(held=held), first)
 
     async def test_the_key_stays_with_azure_even_if_every_route_were_served(self):
         server = ProxyServer(self, self.azure.port)

@@ -4,12 +4,14 @@ The admission controller keeps its accounting in this process, so the server
 always runs one worker. Extra workers would each admit against the full budget.
 """
 
+import base64
 import inspect
 import logging
 import os
 import signal
 import socket
 import sys
+import threading
 from typing import TYPE_CHECKING
 
 from mintweir.proxy.server.client_routes import STATUS_PATH
@@ -19,8 +21,10 @@ if TYPE_CHECKING:
     import uvicorn
 
 # Names the file descriptor of the socket to serve on, which "mintweir start"
-# opened, or received from systemd, before this process existed.
+# opened, or received from systemd, before this process existed. Windows passes on
+# no descriptors: there the socket arrives through standard input.
 LISTENER_VARIABLE = "MINTWEIR_LISTENER_FD"
+STANDARD_INPUT = "stdin"
 LOG_LEVEL_VARIABLE = "FOUNDRY_ADMISSION_LOG_LEVEL"
 
 
@@ -113,8 +117,8 @@ def serve_inherited_listener() -> None:
     then any program on this machine could take the port, and would receive the
     clients' key and prompts.
     """
-    descriptor = os.environ.pop(LISTENER_VARIABLE, None)
-    if descriptor is None:
+    source = os.environ.pop(LISTENER_VARIABLE, None)
+    if source is None:
         return
 
     import uvicorn
@@ -126,13 +130,51 @@ def serve_inherited_listener() -> None:
             " proxy/server/main.py needs review."
         )
 
-    listener = socket.socket(fileno=int(descriptor))
+    servers: list[uvicorn.Server] = []
+    if sys.platform == "win32":
+        listener = _receive_listener()
+        threading.Thread(target=_end_with_parent, args=[servers], daemon=True).start()
+    else:
+        listener = socket.socket(fileno=int(source))
     listener.set_inheritable(False)
 
     def run(self: uvicorn.Server, sockets: list[socket.socket] | None = None) -> None:
+        servers.append(self)
+        if sys.platform == "win32":
+            # The default loop ties a listener to the first process that uses it.
+            # The next server on it could then accept no connection.
+            self.config.loop = "asyncio:SelectorEventLoop"
         current(self, sockets=[listener])
 
     uvicorn.Server.run = run  # type: ignore[method-assign]
+
+
+if sys.platform == "win32":
+
+    def _receive_listener() -> socket.socket:
+        """Read the listener that ``process.spawn_server`` sends.
+
+        Without a buffer, because another thread waits for the end of the same
+        input, and Python cannot exit while a thread holds the buffer's lock.
+        """
+        line = bytearray()
+        while not line.endswith(b"\n"):
+            byte = os.read(0, 1)
+            if not byte:
+                sys.exit("Error: the parent process ended before the server started.")
+            line += byte
+        return socket.fromshare(base64.b64decode(line))
+
+    def _end_with_parent(servers: list[uvicorn.Server]) -> None:
+        """End the server once the parent asks for it, or has ended itself.
+
+        Both close this process's standard input. Windows has no SIGTERM.
+        """
+        while os.read(0, 1024):
+            pass
+        if not servers:
+            os._exit(0)  # Still loading: there is nothing to finish.
+        servers[0].should_exit = True
 
 
 def flush_telemetry(signum: int, frame: object) -> None:
