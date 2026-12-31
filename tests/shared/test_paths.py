@@ -14,7 +14,7 @@ from unittest.mock import patch
 from mintweir.cli import foundry as foundry_cli
 from mintweir.cli import proxy as proxy_cli
 from mintweir.proxy import run
-from mintweir.shared import paths
+from mintweir.shared import paths, system_state
 
 
 class BundledFileTests(unittest.TestCase):
@@ -103,6 +103,85 @@ class StateRootTests(unittest.TestCase):
         link.symlink_to(real, target_is_directory=True)
 
         self.assertEqual(self.state(XDG_STATE_HOME=str(link)), real / "mintweir")
+
+
+@unittest.skipIf(os.name == "nt", "the Linux packages")
+class PackagedStateTests(unittest.TestCase):
+    """Which of two setups on one machine a command of the packages uses."""
+
+    @override
+    def setUp(self):
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.shared = root / "shared"
+        self.own = root / "home" / ".local" / "state" / "mintweir"
+        self.packages = root / "packages"
+        self.enterContext(patch.dict(os.environ))
+        for name in (paths.STATE_VARIABLE, "XDG_STATE_HOME"):
+            os.environ.pop(name, None)
+        self.enterContext(
+            patch.multiple(paths, SHARED_STATE=self.shared, PACKAGES=self.packages)
+        )
+        self.enterContext(patch.object(Path, "home", return_value=root / "home"))
+
+    def set_up(self, state):
+        (state / ".secrets").mkdir(parents=True)
+        (state / ".secrets" / "foundry.json").touch()
+
+    def state(self, user=1000):
+        with patch.object(os, "geteuid", return_value=user):
+            return paths.state_root(self.packages / "site-packages")
+
+    def test_root_always_works_on_the_shared_setup(self):
+        self.assertEqual(self.state(user=0), self.shared)
+        self.set_up(self.own)
+        self.assertEqual(self.state(user=0), self.shared)
+
+    def test_a_user_has_a_setup_of_their_own_by_default(self):
+        self.assertEqual(self.state(), self.own)
+
+    def test_a_user_without_one_uses_the_shared_setup(self):
+        self.set_up(self.shared)
+        self.assertEqual(self.state(), self.shared)
+
+    def test_a_setup_of_ones_own_comes_first(self):
+        self.set_up(self.shared)
+        self.set_up(self.own)
+        self.assertEqual(self.state(), self.own)
+
+    def test_the_variable_wins(self):
+        self.set_up(self.shared)
+        chosen = self.shared.parent / "chosen"
+        paths.use(chosen)
+        self.assertEqual(self.state(), chosen)
+        self.assertEqual(self.state(user=0), chosen)
+
+    def test_other_copies_never_use_the_shared_setup(self):
+        self.set_up(self.shared)
+        with patch.object(os, "geteuid", return_value=0):
+            root = paths.state_root(self.shared.parent / "site-packages")
+        self.assertEqual(root, self.own)
+
+    def test_only_setup_and_the_sign_in_leave_the_shared_setup(self):
+        self.set_up(self.shared)
+        with (
+            patch.object(paths, "IMPORT_ROOT", self.packages / "site-packages"),
+            patch.object(os, "geteuid", return_value=1000),
+        ):
+            system_state.leave_shared_state()
+        self.assertEqual(os.environ[paths.STATE_VARIABLE], str(self.own))
+
+    def test_root_and_a_chosen_directory_stay_where_they_are(self):
+        with patch.object(paths, "IMPORT_ROOT", self.packages / "site-packages"):
+            with patch.object(os, "geteuid", return_value=0):
+                system_state.leave_shared_state()
+            self.assertNotIn(paths.STATE_VARIABLE, os.environ)
+
+            paths.use(self.shared.parent / "chosen")
+            with patch.object(os, "geteuid", return_value=1000):
+                system_state.leave_shared_state()
+        self.assertEqual(
+            os.environ[paths.STATE_VARIABLE], str(self.shared.parent / "chosen")
+        )
 
 
 class SettingsTests(unittest.TestCase):
