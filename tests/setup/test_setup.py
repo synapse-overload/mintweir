@@ -519,8 +519,9 @@ class LookTests(unittest.TestCase):
                 return  # The screen was answered and is gone.
 
             lines = []
-            for y in range(screen.height):
-                cells = [screen.data_buffer[y][x] for x in range(screen.width)]
+            size = application.output.get_size()
+            for y in range(size.rows):
+                cells = [screen.data_buffer[y][x] for x in range(size.columns)]
                 looks = [style.get_attrs_for_style_str(cell.style) for cell in cells]
                 lines.append(
                     [
