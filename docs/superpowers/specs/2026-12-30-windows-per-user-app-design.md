@@ -141,8 +141,9 @@ Linux runtime package depends on that file, so Linux users have nothing to downl
 
 ## Build and release
 
-- Built on a Windows runner from `uv.lock`, with the same Python version, exclusions, compiled modules
-  and forbidden packages as the Linux runtime. A `litellm/enterprise` directory also fails the build.
+- Built on a Windows runner from `uv.lock`, with the same Python version, exclusions and
+  forbidden packages as the Linux runtime. It has no compiled modules: the app may write next to its sources, so
+  Python compiles what it needs. A `litellm/enterprise` directory also fails the build.
 - One installer rather than two packages: Windows has no package manager to combine them. A trial
   payload was 494 MB installed and about 106 MB compressed.
 - The longest installed path is 151 characters below the program directory, whose own path rarely takes

@@ -7,6 +7,8 @@ path of makensis.exe.
 """
 
 import argparse
+from collections.abc import Iterator
+import importlib.util
 import os
 from pathlib import Path
 import shutil
@@ -24,8 +26,8 @@ INSTALLER = "MintWeir-setup.exe"
 # Tells the installed app from other copies; see mintweir/proxy/windows_app.py.
 MARKER = "mintweir-app"
 
-# Below the program directory. Windows refuses more than 259 characters in all. The
-# directory takes 62 with the longest user name, and up to 20 more in a domain.
+# Below the program directory, including what Python compiles there. Windows refuses
+# more than 259 characters in all. The directory takes 62 with the longest user name, and up to 20 more in a domain.
 LONGEST_PATH = 170
 
 # Part of every Windows since 10. Its language version is old, but it needs no
@@ -96,18 +98,16 @@ def install(program: Path, *arguments: str | Path) -> None:
     )
 
 
-def compile_modules(program: Path) -> None:
-    """Compile every module, so that the first start does not have to.
+def remove_compiled(program: Path) -> None:
+    """Ship the sources only. Python compiles what it uses when it first does.
 
-    Python replaces the name of the build directory in them when it loads them.
-    "-s" leaves it out from the beginning.
+    It can, because the user owns the program directory, unlike on Linux. Compiled
+    files would add 40% to the download and two thirds to the number of files, and
+    the proxy uses less than half of them. Without them its first start takes about
+    15 seconds longer, once.
     """
-    for path in program.rglob("__pycache__"):
+    for path in list(program.rglob("__pycache__")):
         shutil.rmtree(path)
-    run(
-        *(program / "python.exe", "-IB", "-m", "compileall", "-q", "-j", "0"),
-        *("--invalidation-mode", "unchecked-hash", "-s", program, program / "Lib"),
-    )
 
 
 def build_launcher(program: Path, work: Path) -> None:
@@ -134,11 +134,18 @@ def check_payload(program: Path) -> None:
     if found:
         raise SystemExit(f"{found[0].name} must not be distributed.")
 
-    longest = max(
-        (str(path.relative_to(program)) for path in program.rglob("*")), key=len
-    )
+    longest = max(map(str, installed_paths(program)), key=len)
     if len(longest) > LONGEST_PATH:
         raise SystemExit(f"{longest} has {len(longest)} characters.")
+
+
+def installed_paths(program: Path) -> Iterator[Path]:
+    """Yield what the program directory will hold, also once Python has used it."""
+    for path in program.rglob("*"):
+        name = path.relative_to(program)
+        yield name
+        if name.suffix == ".py":
+            yield Path(importlib.util.cache_from_source(str(name)))
 
 
 def refuse_build_paths(program: Path, work: Path) -> None:
@@ -167,7 +174,7 @@ def main() -> None:
         program = work / "program"
 
         stage(program, work)
-        compile_modules(program)
+        remove_compiled(program)
         build_launcher(program, work)
         shutil.copy(ROOT / "LICENSE", program / "LICENSE")
         (program / MARKER).touch()
