@@ -180,6 +180,7 @@ def main() -> None:
             *(args.nsis.absolute(), "-V2", "-WX"),
             f"-DVERSION={application_version()}",
             f"-DPROGRAM={program}",
+            f"-DMARKER={MARKER}",
             f"-DLICENSE={ROOT / 'LICENSE'}",
             f"-DSIZE={size // 1024}",
             f"-DOUTPUT={output / INSTALLER}",

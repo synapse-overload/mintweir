@@ -1,6 +1,6 @@
 ; Installs MintWeir for the current user, without administrator rights.
 ;
-; build_installer.py runs this with the program's files and version. Everything
+; build_installer.py runs this with the program's files, marker and version. Everything
 ; except copying files is done by the bundled Python; see
 ; mintweir/proxy/windows_install.py. This script never reads PATH: NSIS cuts off
 ; texts after 1024 characters.
@@ -17,7 +17,6 @@ RequestExecutionLevel user
 !include WinVer.nsh
 !include x64.nsh
 
-!define MARKER "mintweir-app"
 !define RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\MintWeir"
 

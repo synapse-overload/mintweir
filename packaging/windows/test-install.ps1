@@ -89,6 +89,13 @@ function Wait-Ready {
     Fail "the proxy did not become ready: $output`n$(Get-Content "$state\.local\logs\proxy.log" -Tail 30 | Out-String)"
 }
 
+# What Windows starts when this user signs in, or nothing.
+function Get-SignInCommand { (Get-ItemProperty $runKey -ErrorAction SilentlyContinue).MintWeir }
+
+function Set-UpProxy {
+    $null = Must mintweir setup --endpoint https://my-foundry.openai.azure.com --key-file "$work\key" --snapshot "$work\snapshot.json" --port $port
+}
+
 function Get-UserPath { (Get-Item HKCU:\Environment).GetValue('Path', '', 'DoNotExpandEnvironmentNames') }
 
 # What a new terminal would have.
@@ -122,7 +129,7 @@ Require ((Get-Command mintweir).Source -eq "$program\bin\mintweir.exe") 'mintwei
 Require ((Get-Command python -ErrorAction SilentlyContinue).Source -eq $pythonBefore) 'python is another one now'
 Require ((Get-ItemProperty $uninstallKey).DisplayName -eq 'MintWeir') 'Windows does not list the app'
 Require (-not (Get-AppProcess)) 'the app runs before setup'
-Require (-not (Get-ItemProperty $runKey -ErrorAction SilentlyContinue).MintWeir) 'the app starts at sign-in before setup'
+Require (-not (Get-SignInCommand)) 'the app starts at sign-in before setup'
 $output = Run mintweir service start
 Require ($LASTEXITCODE -eq 1 -and "$output" -match 'mintweir setup') "no hint about setup: $output"
 
@@ -136,9 +143,9 @@ $utc = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss+00:00')
   "model": "gpt-6.2-astra", "format": "OpenAI", "responses": true,
   "limits": {"tpm": 1000}}}}
 "@)
-$null = Must mintweir setup --endpoint https://my-foundry.openai.azure.com --key-file "$work\key" --snapshot "$work\snapshot.json" --port $port
+Set-UpProxy
 $null = Must mintweir check
-Require ((Get-ItemProperty $runKey).MintWeir -like "`"$program\pythonw.exe`"*") 'the app does not start at sign-in'
+Require ((Get-SignInCommand) -like "`"$program\pythonw.exe`"*") 'the app does not start at sign-in'
 $output = Must mintweir service status
 Require ("$output" -match 'running' -and "$output" -match $port) "wrong status: $output"
 
@@ -222,7 +229,7 @@ Say 'Remove'
 Remove-App
 Require (-not (Get-AppProcess)) 'the app outlived its program'
 Require (-not (Test-Path $program)) 'the program was left behind'
-Require (-not (Get-ItemProperty $runKey -ErrorAction SilentlyContinue).MintWeir) 'it still starts at sign-in'
+Require (-not (Get-SignInCommand)) 'it still starts at sign-in'
 Require ((Get-UserPath) -ceq $pathBefore) 'PATH is not what it was'
 Require (Test-Path "$state\.secrets\foundry.json") 'the removal deleted the settings'
 $log = Get-Content "$state\.local\logs\proxy.log" -Raw
@@ -233,18 +240,18 @@ Say 'Install again with the old settings, and delete them'
 Require ((Setup $Installer) -eq 0) 'the installer failed'
 $null = Must mintweir service start
 $null = Must mintweir check
-Require ((Get-ItemProperty $runKey).MintWeir -like "`"$program\pythonw.exe`"*") 'the app does not start at sign-in any more'
+Require ((Get-SignInCommand) -like "`"$program\pythonw.exe`"*") 'the app does not start at sign-in any more'
 $null = Must mintweir service stop
 $null = Must "$program\python.exe" -I -m mintweir.proxy.windows_install delete-state
 Require (-not (Test-Path $state)) 'the settings were not deleted'
 
 Say 'Remove a damaged installation while it runs'
-$null = Must mintweir setup --endpoint https://my-foundry.openai.azure.com --key-file "$work\key" --snapshot "$work\snapshot.json" --port $port
+Set-UpProxy
 Remove-Item -Recurse -Force "$program\Lib\encodings"
 Remove-App
 Require (-not (Get-AppProcess)) 'the damaged app still runs'
 Require (-not (Test-Path $program)) 'the damaged program was left behind'
-Require (-not (Get-ItemProperty $runKey -ErrorAction SilentlyContinue).MintWeir) 'the damaged app still starts at sign-in'
+Require (-not (Get-SignInCommand)) 'the damaged app still starts at sign-in'
 Remove-Item -Recurse -Force $work
 
 Say 'Everything passed'
