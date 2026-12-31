@@ -1,13 +1,17 @@
 """What setup will configure, from the flags or from the answers to its questions."""
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
+import sys
 
 from mintweir.foundry import account as foundry_account
 from mintweir.foundry.account import AccountSelection, Target
 from mintweir.foundry.azure import FoundryError
 from mintweir.proxy import address, service, windows_app
 from mintweir.shared import settings
+from mintweir.shared.upstream_credentials import valid_key
+
+MAX_KEY_LENGTH = 1024
 
 
 @dataclass(frozen=True)
@@ -52,11 +56,15 @@ class Plan:
 
 @dataclass(frozen=True)
 class OfflinePlan:
-    """What to configure without an Azure sign-in on this machine."""
+    """What to configure without an Azure sign-in on this machine.
+
+    It holds the contents of the files, not their names. The caller may read them,
+    but the account that owns a shared setup may not.
+    """
 
     endpoint: str
-    key_file: str
-    snapshot: Path
+    key: str = field(repr=False)
+    snapshot: str
     port: int
 
 
@@ -82,7 +90,10 @@ def plan_from_flags(options: SetupOptions) -> Plan | OfflinePlan:
         assert options.key_file is not None
         assert options.snapshot is not None
         return OfflinePlan(
-            options.endpoint, options.key_file, options.snapshot, options.port
+            options.endpoint,
+            read_key(options.key_file),
+            read_snapshot(options.snapshot),
+            options.port,
         )
 
     update_firewall = options.firewall == "update"
@@ -91,6 +102,33 @@ def plan_from_flags(options: SetupOptions) -> Plan | OfflinePlan:
 
     target = foundry_account.resolve_target(options.account)
     return Plan(target, options.port, update_firewall, options.old_ip)
+
+
+def read_snapshot(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, ValueError) as error:
+        raise FoundryError(f"Cannot use the endpoint or snapshot: {error}") from None
+
+
+def read_key(source: str) -> str:
+    """Read the Azure key from a file, or from standard input for "-".
+
+    It is never a flag, because every user of the machine can list those.
+    """
+    try:
+        if source == "-":
+            text = sys.stdin.read(MAX_KEY_LENGTH)
+        else:
+            with Path(source).open(encoding="utf-8") as stream:
+                text = stream.read(MAX_KEY_LENGTH)
+    except OSError, ValueError:
+        raise FoundryError("Cannot read the key file.") from None
+
+    key = text.strip()
+    if not valid_key(key):
+        raise FoundryError("The key file must hold one key and nothing else.")
+    return key
 
 
 def _given(flags: dict[str, object]) -> list[str]:

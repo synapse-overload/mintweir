@@ -51,8 +51,8 @@ class SystemStateTestCase(unittest.TestCase):
 
 @unittest.skipIf(sys.platform == "win32", "POSIX permissions")
 class SharingTests(SystemStateTestCase):
-    def write_as_root(self, *names):
-        """Write files as root would, recording who gets each one."""
+    def write(self, *names):
+        """Write files as mintweir-admin does, recording who gets each one."""
         groups = {
             system_state.SERVICE_GROUP: SimpleNamespace(gr_gid=71),
             system_state.CLIENT_GROUP: SimpleNamespace(gr_gid=72),
@@ -61,7 +61,6 @@ class SharingTests(SystemStateTestCase):
 
         for name in names:
             with (
-                mock.patch.object(os, "geteuid", return_value=0),
                 mock.patch.object(os, "chown") as chown,
                 mock.patch("grp.getgrnam", side_effect=groups.__getitem__),
             ):
@@ -73,7 +72,9 @@ class SharingTests(SystemStateTestCase):
 
     def test_each_file_is_readable_only_by_those_who_need_it(self):
         snapshot = ".local/foundry-deployments/account.json"
-        service, clients, nobody = (0o640, (0, 71)), (0o640, (0, 72)), (0o600, None)
+        # The owner stays the same, which only root could change.
+        service, clients = (0o640, (-1, 71)), (0o640, (-1, 72))
+        nobody = (0o600, None)
 
         expected = {
             ".secrets/foundry.json": service,
@@ -84,18 +85,25 @@ class SharingTests(SystemStateTestCase):
             ".secrets/foundry.lock": nobody,
             ".local/anything-else.json": nobody,
         }
-        self.assertEqual(self.write_as_root(*expected), expected)
+        self.assertEqual(self.write(*expected), expected)
 
     def test_a_private_setup_shares_nothing(self):
         with mock.patch.object(os, "chown") as chown:
-            private_files.atomic_write(self.state / ".secrets" / "proxy.key", "x")
-            with mock.patch.object(os, "geteuid", return_value=0):
-                private_files.atomic_write(self.state.parent / "proxy.key", "x")
+            private_files.atomic_write(self.state.parent / "proxy.key", "x")
 
         chown.assert_not_called()
 
 
-class UserTests(SystemStateTestCase):
+class NoAccountsTestCase(SystemStateTestCase):
+    """The shared state on a machine without the accounts of the packages."""
+
+    @override
+    def setUp(self):
+        super().setUp()
+        self.enterContext(mock.patch.object(system_state, "share"))
+
+
+class UserTests(NoAccountsTestCase):
     """A member of the client group, who may not read the Azure key."""
 
     def test_the_catalog_comes_from_the_shared_settings(self):
@@ -127,8 +135,14 @@ class UserTests(SystemStateTestCase):
 
     @unittest.skipIf(sys.platform == "win32", "POSIX accounts")
     def test_setup_needs_root_before_it_asks_anything(self):
-        with mock.patch.object(os, "geteuid", return_value=1000):
-            self.assertIn("run it with sudo", self.errors("setup"))
+        """Only with the shared state named; otherwise a user gets their own."""
+        with (
+            mock.patch.object(os, "geteuid", return_value=1000),
+            mock.patch.dict(os.environ, {paths.STATE_VARIABLE: str(self.state)}),
+        ):
+            errors = self.errors("setup")
+        self.assertIn("sudo", errors)
+        self.assertIn("'mintweir setup'", errors)
 
     def errors(self, *argv):
         output = io.StringIO()
@@ -166,7 +180,7 @@ class FakeSystemd:
         return SimpleNamespace(returncode=0)
 
 
-class ServiceTestCase(SystemStateTestCase):
+class ServiceTestCase(NoAccountsTestCase):
     SERVICE, SOCKET = system_state.SERVICE, system_service.SOCKET
 
     @override
@@ -202,7 +216,7 @@ class ServiceTests(ServiceTestCase):
     def report(self, port=4000):
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
-            setup_apply._report(port)
+            setup_apply.report(port)
         return output.getvalue()
 
     def test_setup_has_systemd_hold_the_port_before_the_service_starts(self):
@@ -533,18 +547,39 @@ class PackagedFileTests(unittest.TestCase):
             }
             self.assertIn(expected[script], path.read_text(encoding="utf-8"))
 
-    def test_the_directories_belong_to_root_except_telemetry(self):
+    def test_the_proxy_can_change_nothing_but_its_telemetry(self):
         rows = re.findall(r"(?m)^d (\S+) +(\d+) (\S+) +(\S+)$", self.text("tmpfiles"))
-        writable = [path for path, _, owner, _ in rows if owner != "root"]
+        state = system_state.STATE.as_posix()
+        admin, service = system_state.ADMINISTRATOR, system_state.SERVICE_GROUP
 
-        self.assertEqual(len(rows), 5)
         self.assertEqual(
-            writable, [f"{system_state.STATE.as_posix()}/.local/telemetry"]
+            {path: (mode, owner) for path, mode, owner, _ in rows},
+            {
+                state: ("0755", "root"),
+                f"{state}/.secrets": ("0711", admin),
+                f"{state}/.local": ("0771", "root"),
+                f"{state}/.local/foundry-deployments": ("0750", admin),
+                f"{state}/.local/telemetry": ("0750", service),
+            },
         )
+        groups = {path: group for path, _, _, group in rows}
+        self.assertEqual(groups[f"{state}/.local"], admin)
 
+    def test_both_accounts_exist_and_may_give_files_to_the_groups(self):
         accounts = self.text("sysusers")
-        self.assertIn(f"\nu {system_state.SERVICE_GROUP} ", accounts)
-        self.assertIn(f"\ng {system_state.CLIENT_GROUP} ", accounts)
+        admin, service = system_state.ADMINISTRATOR, system_state.SERVICE_GROUP
+        clients = system_state.CLIENT_GROUP
+
+        for account in (admin, service):
+            self.assertRegex(accounts, rf'(?m)^u {account} - "[^"]+" /nonexistent$')
+        for line in (
+            f"g {clients} -",
+            f"m {admin} {service}",
+            f"m {admin} {clients}",
+            f"m {service} {clients}",
+        ):
+            self.assertIn(f"\n{line}\n", accounts)
+        self.assertNotIn(f"m {service} {admin}", accounts)
 
     def test_the_packages_agree_with_the_code(self):
         build = (PACKAGING.parent / "build.py").read_text(encoding="utf-8")
@@ -585,12 +620,11 @@ class PackagedFileTests(unittest.TestCase):
         with mock.patch.object(build, "run", run):
             self.assertRegex(build.runtime_version(), r"^[\d.]+\.202601010000$")
 
-    def test_the_command_uses_the_shared_state(self):
+    def test_the_command_leaves_the_choice_of_the_state_to_the_code(self):
         script = (PACKAGING.parent / "mintweir.sh").read_text(encoding="utf-8")
 
-        self.assertIn(
-            f"{{{paths.STATE_VARIABLE}:={system_state.STATE.as_posix()}}}", script
-        )
+        self.assertNotIn(paths.STATE_VARIABLE, script)
+        self.assertIn(f"{paths.PACKAGES.as_posix()}/bin/python3", script)
 
 
 if __name__ == "__main__":

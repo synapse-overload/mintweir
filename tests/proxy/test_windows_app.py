@@ -505,7 +505,7 @@ class SetupTests(AppTestCase):
             contextlib.redirect_stdout(io.StringIO()) as output,
         ):
             setup_apply._start_app(4100)
-            setup_apply._report(4100)
+            setup_apply.report(4100)
 
         self.registered.assert_called_once_with()
         restart.assert_called_once_with(4100)

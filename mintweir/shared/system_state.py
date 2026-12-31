@@ -1,9 +1,9 @@
-"""The state of a system-wide installation, and who may read each part of it.
+"""The state of a setup that the whole machine shares, and who may read each part.
 
-The packages keep it in ``/var/lib/mintweir``. Root owns all of it, so
-that the service cannot change its own configuration. The service account reads
-the model key, and members of a group read the key of the local proxy. The Azure
-sign-in, which can manage the whole account, stays with root.
+The Linux packages keep it in ``/var/lib/mintweir``. The account ``mintweir-admin``
+owns it, so that the service cannot change its own configuration. The service's
+account reads the model key, and members of a group read the key of the local proxy.
+The Azure sign-in, which can manage the whole account, stays with its owner.
 """
 
 import os
@@ -12,9 +12,11 @@ import sys
 
 from mintweir.shared import paths
 
-STATE = Path("/var/lib/mintweir")
+STATE = paths.SHARED_STATE
 SERVICE = "mintweir.service"
+# The account of the proxy has a group of the same name.
 SERVICE_GROUP = "mintweir"
+ADMINISTRATOR = "mintweir-admin"
 CLIENT_GROUP = "mintweir-users"
 
 
@@ -28,10 +30,10 @@ def share(source: Path, destination: Path) -> None:
 
     Called before the file appears there, so that it is never readable by more
     accounts than intended, and never missing for the service. Any file that is
-    not listed stays private to root.
+    not listed stays private to its owner.
     """
     if sys.platform != "win32":
-        if os.geteuid() != 0 or not destination.is_relative_to(STATE):
+        if not destination.is_relative_to(STATE):
             return
 
         access = _access(destination.relative_to(STATE))
@@ -41,12 +43,13 @@ def share(source: Path, destination: Path) -> None:
         import grp
 
         group, mode = access
-        os.chown(source, 0, grp.getgrnam(group).gr_gid)
+        # The owner may do this as a member of the group; see the packaged sysusers.
+        os.chown(source, -1, grp.getgrnam(group).gr_gid)
         os.chmod(source, mode)
 
 
 def _access(path: Path) -> tuple[str, int] | None:
-    """Return the group and mode for a file, or None if only root may read it."""
+    """Return the group and mode for a file, or None if only the owner may read it."""
     match path.parts:
         case (".secrets", "foundry.json"):
             return SERVICE_GROUP, 0o640
@@ -60,11 +63,26 @@ def _access(path: Path) -> tuple[str, int] | None:
             return None
 
 
-NEEDS_ROOT = "This changes the system-wide configuration; run it with sudo."
+NEEDS_ROOT = (
+    "This belongs to the setup that this machine shares; run it with sudo. For a "
+    "setup of your own, run 'mintweir setup'."
+)
+
+
+def leave_shared_state() -> None:
+    """Have a user of the packages work on a setup of their own.
+
+    Setup and the sign-in begin one, so they must not find the shared one instead.
+    Root, and whoever chose a directory, stay where they are.
+    """
+    if sys.platform != "win32":
+        chosen = os.environ.get(paths.STATE_VARIABLE)
+        if paths.is_packaged() and not chosen and os.geteuid() != 0:
+            paths.use(paths.own_state())
 
 
 def require_root() -> None:
-    """Refuse to configure the system-wide proxy as another user.
+    """Refuse to configure the shared proxy as another user.
 
     Asked first, so that nobody answers questions whose result cannot be saved.
     """

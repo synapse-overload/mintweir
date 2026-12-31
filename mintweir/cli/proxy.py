@@ -29,7 +29,7 @@ from mintweir.proxy import windows_app
 from mintweir.proxy.clients import configure as clients
 from mintweir.proxy.telemetry import replay as telemetry_replay
 from mintweir.proxy.telemetry import report as telemetry_report
-from mintweir.shared import settings, system_state
+from mintweir.shared import privileges, settings, system_state
 
 
 def _explain(error: Exception, command: str | None) -> str:
@@ -50,6 +50,12 @@ class ProxyCommand(Command):
     @override
     def explain(self, error: Exception) -> str:
         return _explain(error, self.name)
+
+    @override
+    def prepare(self) -> None:
+        """Serve the shared setup as its own account, also in a container."""
+        if self.name == "start":
+            privileges.become(system_state.SERVICE_GROUP)
 
 
 class ProxyGroup(CommandGroup):
