@@ -1,6 +1,6 @@
 # Per-user setup on Linux: design
 
-Status: the approach was chosen by the project owner on 2026-12-31; this document waits for approval.
+Status: approved by the project owner on 2026-12-31.
 
 ## Intent
 

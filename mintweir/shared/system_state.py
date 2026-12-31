@@ -21,7 +21,7 @@ CLIENT_GROUP = "mintweir-users"
 
 
 def in_use() -> bool:
-    """Whether this command works on the system-wide installation."""
+    """Whether this command works on the shared setup."""
     return paths.state_root() == STATE
 
 
@@ -91,13 +91,13 @@ def require_root() -> None:
 
 
 def use_advice(command: str) -> str:
-    """Say how a user gets access to the system-wide proxy."""
+    """Say how a user gets access to the shared proxy."""
     if command in ("start", "launch"):
         return (
-            "Only the service can read the system-wide proxy's Azure key. "
+            "Only the service can read the shared proxy's Azure key. "
             f"Start it with 'sudo systemctl start {SERVICE}'."
         )
     return (
-        f"Only members of the {CLIENT_GROUP} group can use the system-wide proxy. "
+        f"Only members of the {CLIENT_GROUP} group can use the shared proxy. "
         f"Run 'sudo usermod -aG {CLIENT_GROUP} YOUR_USER', then sign in again."
     )

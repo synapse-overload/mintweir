@@ -4,7 +4,7 @@ It starts when the user signs in, without a window, and holds the proxy's port f
 as long as it runs, also while the server loads, restarts or fails. Otherwise
 another user of the machine could listen there in the meantime, and the clients
 would send that user their key and prompts. ``proxy/service.py`` is its counterpart
-for a system-wide installation on Linux.
+for Linux.
 """
 
 from collections.abc import Iterator

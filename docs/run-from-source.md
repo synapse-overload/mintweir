@@ -16,7 +16,7 @@ uv run mintweir start
 
 What differs from an installed package:
 
-- **Commands:** put `uv run` in front, and leave out `sudo`. The older names `foundry`, for managing
+- **Commands:** put `uv run` in front. The older names `foundry`, for managing
   Azure, and `proxy`, for running the proxy, work too.
 - **No service:** `start` runs the proxy in the foreground; stop it with Ctrl+C. Where the README
   says to restart the service, stop it and run `start` again.

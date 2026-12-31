@@ -152,31 +152,45 @@ The proxy logs refusals and 429s as JSON on stderr. Set
 had to queue and their admission, `DEBUG` also those admitted at once and every
 settlement. Logs and diagnostics contain counts and codes only, never prompts or keys.
 
-For the service, set it with `sudo systemctl edit mintweir`, as shown for telemetry below,
-and read the log with `sudo journalctl -u mintweir`.
+For the proxy in the background, set it as shown for telemetry below. `mintweir service status` says where
+its log is.
 
 ## Local performance telemetry
 
-Telemetry is off by default. To record the service, run `sudo systemctl edit mintweir`,
-add these lines, and restart it with `sudo systemctl restart mintweir`:
+Telemetry is off by default. The proxy records it if `FOUNDRY_TELEMETRY` is `1` when it starts.
+
+**On Linux,** run `systemctl --user edit mintweir`, or `sudo systemctl edit mintweir` for a
+[shared proxy](../README.md#share-one-proxy-on-a-linux-machine), and add these lines:
 
 ```ini
 [Service]
 Environment=FOUNDRY_TELEMETRY=1
 ```
 
-To stop recording, remove the lines the same way and restart it.
+Then run `mintweir service restart`, for a shared proxy with `sudo`. To stop recording, remove the lines the
+same way and restart it.
+
+**On Windows,** set the variable for your user, then open a new terminal and start the proxy from there:
+
+```powershell
+[Environment]::SetEnvironmentVariable('FOUNDRY_TELEMETRY', '1', 'User')
+mintweir service stop
+mintweir service start
+```
+
+To stop recording, set it to `$null` the same way.
 
 When you [run from the source code](run-from-source.md), set the variable in the shell that starts the
 proxy instead: `export FOUNDRY_TELEMETRY=1`, or `$env:FOUNDRY_TELEMETRY = '1'` in PowerShell.
 
-Read the data without credentials or Azure calls. Only the service and root can read the recordings:
+Read the data without credentials or Azure calls. The recordings of a shared proxy can only be read with
+`sudo`:
 
 ```text
-sudo mintweir watch --by-deployment --last 15m
-sudo mintweir stats --last 24h --by-deployment --compare-runs
-sudo mintweir report --last 7d --by-deployment --compare-runs
-sudo mintweir replay --margin 0.10 --output-scale 0.5
+mintweir watch --by-deployment --last 15m
+mintweir stats --last 24h --by-deployment --compare-runs
+mintweir report --last 7d --by-deployment --compare-runs
+mintweir replay --margin 0.10 --output-scale 0.5
 ```
 
 `watch` refreshes every five seconds until interrupted. `report` writes a standalone

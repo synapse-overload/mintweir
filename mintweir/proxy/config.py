@@ -245,7 +245,7 @@ def catalog(credentials: Path | None = None) -> dict[str, str]:
     try:
         endpoint, _ = azure_credentials(credentials)
     except PermissionError:
-        # A user of the system-wide proxy, who may not read the Azure key.
+        # A user of the shared proxy, who may not read the Azure key.
         endpoint = settings.saved_endpoint()
 
     config, _ = effective_config(paths.POLICY, paths.state_root(), endpoint)

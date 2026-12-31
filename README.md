@@ -300,9 +300,9 @@ sudo usermod -aG mintweir-users "$USER"
   have no proxy of their own, `configure`, `check` and `status` use the shared one.
 - **To manage it, put `sudo` in front** of every other command in this README: `sudo mintweir login`,
   `sudo mintweir service restart` and so on. Without it, you would manage your own.
-- **Nothing runs as root.** The packages create both accounts, and nobody can sign in to them. `sudo` is needed to
-  act for the whole machine, but the command continues as `mintweir-admin` at once; only starting the service is
-  left to root.
+- **Neither the proxy nor the Azure commands run as root.** The packages create both accounts, and nobody can sign
+  in to them. `sudo` is needed to act for the whole machine, but the command continues as `mintweir-admin` at once;
+  only starting the service is left to root.
 - **systemd keeps the port** even while the service is stopped: a request then starts it again.
   `sudo mintweir service stop` stops both.
 - **To change to a proxy of your own**, run `mintweir setup` and then `mintweir configure`. Both can run at once, on

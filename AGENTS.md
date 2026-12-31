@@ -22,7 +22,7 @@ commands that manage the Azure account behind it. See [README.md](README.md).
 | `packaging/build.py`, `packaging/scripts/` | builds the runtime and application packages; what they run when installed and removed |
 | `packaging/test-install.sh` | installs, uses and removes the packages; for disposable systems only |
 | `packaging/windows/` | the installer for Windows: its build and NSIS script, `mintweir.exe`, and a test like the one above |
-| `mintweir/data/` | files shipped in the wheel: `main.bicep` with its compiled `main.json`, the pinned `foundry-models.json`, and the LiteLLM policy |
+| `mintweir/data/` | files shipped in the wheel: the systemd units of a user's own setup, `main.bicep` with its compiled `main.json`, the pinned `foundry-models.json`, and the LiteLLM policy |
 | `README.md`, `docs/rate-limiting.md` | for users: setup and daily use; limits, counters, settings and telemetry |
 | `docs/run-from-source.md` | for users without a package: running from a checkout with `uv` |
 | `docs/litellm-primer.md` | for both: the LiteLLM concepts used here, and what the proxy overrides |
@@ -53,7 +53,7 @@ one that it should not know.
 | `run.py`, `launch.py`, `check.py` | the `start` and `launch` commands; `check` and `status` |
 | `process.py`, `address.py` | the server's process, its environment and its port |
 | `credentials.py`, `config.py` | the upstream key and the clients' key; the LiteLLM configuration from the policy and the snapshot |
-| `service.py` | the systemd units of a system-wide installation: the port that systemd holds, restarts and upgrades |
+| `service.py` | the systemd units on Linux, of a user's own setup and of a shared one: the port that systemd holds, `mintweir service`, restarts and upgrades |
 | `windows_app.py`, `control.py`, `supervisor.py` | the installed app on Windows, which does the same there: the app and its log, the pipe for `mintweir service`, restarts |
 | `windows_install.py` | what the Windows installer calls: the user's `PATH`, upgrades and deleting the state |
 | `clients/` | the `configure` command, Copilot's `providers.json`, and the opt-in Codex profile and deployment catalog |
@@ -74,11 +74,12 @@ one that it should not know.
 
 | Module | Contents |
 | --- | --- |
-| `paths.py` | where the bundled files are and where state is kept; no other module builds these paths |
+| `paths.py` | where the bundled files are and where state is kept, and which of two setups a command uses; no other module builds these paths |
 | `private_files.py` | atomic private writes, link checks and file locks, for keys and other state |
 | `ownership.py` | on Windows, makes the user own what a window with administrator rights creates |
-| `settings.py` | the port and endpoint that setup saves, readable by users of a system-wide proxy |
-| `system_state.py` | who may read each file of a system-wide installation |
+| `settings.py` | the port and endpoint that setup saves, readable by users of a shared proxy |
+| `system_state.py` | who may read each file of a shared setup on Linux |
+| `privileges.py` | turns root into one of the two accounts of a shared setup |
 | `upstream_credentials.py` | which files hold the upstream credentials and what makes them usable |
 | `snapshot.py` | the snapshot of an account's deployments, which `sync-deployments` writes and the proxy reads |
 | `models.py` | the only reader of the model lists, the user's own and the built-in one; what each model can do |

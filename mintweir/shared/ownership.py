@@ -64,4 +64,4 @@ if sys.platform == "win32":
 else:
 
     def own_new_files() -> None:
-        """Do nothing: sudo makes root the owner, as a system-wide proxy needs."""
+        """Do nothing: there, root gives up its rights; see privileges.py."""

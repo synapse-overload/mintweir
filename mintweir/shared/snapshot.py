@@ -1,6 +1,6 @@
 """The snapshot of an account's deployments: sync writes it, the proxy reads it.
 
-It holds no key, so that every user of a system-wide proxy may read it."""
+It holds no key, so that every user of a shared proxy may read it."""
 
 from datetime import UTC, datetime, timedelta
 import hashlib
