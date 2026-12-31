@@ -7,12 +7,13 @@ state=/var/lib/mintweir
 systemd-sysusers mintweir.conf
 # Up to 0.4.0 the configuration belonged to root. The groups, through which the
 # service and its users read it, stay the same, so a running service does not notice.
-# Only while the directory is still root's: later, others could put files there.
+# Only while the directory is still root's: later, others could put files there. It
+# comes last, so that an interrupted change is repeated.
 if [ -d "$state/.secrets" ] && [ "$(stat -c %U "$state/.secrets")" = root ]; then
-    for part in .secrets .local/foundry-deployments .local/foundry-firewall; do
+    find "$state/.local" -maxdepth 1 -type f -user root -exec chown mintweir-admin {} +
+    for part in .local/foundry-deployments .local/foundry-firewall .secrets; do
         [ ! -d "$state/$part" ] || chown -Rh --from=root mintweir-admin "$state/$part"
     done
-    find "$state/.local" -maxdepth 1 -type f -user root -exec chown mintweir-admin {} +
 fi
 systemd-tmpfiles --create mintweir.conf
 

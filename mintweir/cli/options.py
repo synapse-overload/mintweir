@@ -37,7 +37,7 @@ class Command(click.Command):
     def explain(self, error: Exception) -> str:
         return str(error)
 
-    def prepare(self) -> None:
+    def prepare(self, ctx: click.Context) -> None:
         """Do what must come before the command itself."""
 
     @override
@@ -48,7 +48,7 @@ class Command(click.Command):
             raise click.UsageError(str(error), ctx) from None
 
         try:
-            self.prepare()
+            self.prepare(ctx)
             return super().invoke(ctx)
         except self.expected as error:
             raise click.ClickException(self.explain(error)) from None

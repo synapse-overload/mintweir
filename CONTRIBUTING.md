@@ -40,10 +40,13 @@ decides the version of the runtime package: changing it makes everyone download 
 | `.secrets/proxy.key`, the port and endpoint, the deployment snapshot | `mintweir-admin` | the proxy and members of `mintweir-users` |
 | `.secrets/azure-login.json`, the Azure sign-in, and everything else | `mintweir-admin` | nobody |
 
-- **`sudo` commands give up root first** (`shared/privileges.py`). They continue as `mintweir-admin`, and `start` as
-  `mintweir`. Only `setup` keeps a part that is root, in a process of its own: it restarts the service on the saved
-  port. What the caller names, such as `--key-file`, is read before that, because the account could not. Commands
-  that only read local files, such as `stats`, stay root, so that they can write where the caller wants.
+- **`sudo` commands give up root first** (`shared/privileges.py`). Those that manage the account continue as
+  `mintweir-admin`; the proxy and the commands that only use it, as `mintweir`. `AccountTests` in
+  `tests/proxy/test_service.py` lists the account of every command, so that a new one needs a decision.
+- **What stays root:** the part of `setup` that restarts the service on the saved port, in a process of its own;
+  `service`, which only calls `systemctl`; `configure`, which changes root's own clients; and a command that is
+  given a file or directory, such as `report --output`, because the account could not use it. Without one, root must
+  not write to a directory that the proxy's account owns. `launch` is refused.
 - **The proxy cannot change its own configuration** or reach the Azure sign-in. It can write only its telemetry.
 - **`private_files.atomic_write` sets the access** before a file appears, using the list in
   `shared/system_state.py`. A new shared file must be added there; anything else stays private to its owner.

@@ -4,6 +4,7 @@ import contextlib
 import io
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 from typing import Any, override
@@ -107,6 +108,39 @@ def show():
         code = "print(privileges.run_as('mintweir-admin', show), os.getuid())"
         _, lines = self.run_program(code)
         self.assertEqual(lines, [self.expected("mintweir-admin"), "7 0"])
+
+    def test_ctrl_c_waits_for_the_child(self):
+        """Both receive it; the caller must not end while the child still writes."""
+        code = """
+import time
+def slow():
+    try:
+        print("ready", flush=True)
+        time.sleep(20)
+    finally:
+        time.sleep(0.5)
+        print("child done", flush=True)
+try:
+    privileges.run_as("mintweir", slow)
+except KeyboardInterrupt:
+    print("caller done", flush=True)
+"""
+        with subprocess.Popen(
+            [sys.executable, "-c", self.PROGRAM + code],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        ) as program:
+            assert program.stdout is not None
+            self.assertEqual(program.stdout.readline(), "ready\n")
+            if sys.platform != "win32":
+                # As a terminal does, to every process in it.
+                os.killpg(program.pid, signal.SIGINT)
+            output, errors = program.communicate(timeout=10)
+
+        self.assertEqual(errors, "")
+        self.assertEqual(output.splitlines(), ["child done", "caller done"])
 
     def test_an_error_in_the_child_is_a_failure(self):
         with contextlib.redirect_stderr(io.StringIO()):

@@ -61,6 +61,17 @@ class _Systemd:
             problem += " Another program may be using the port."
         raise OSError(problem)
 
+    def reads(self, directory: Path) -> bool:
+        """Whether it looks for units in a directory, whose name may have spaces."""
+        done = subprocess.run(
+            ["systemctl", *self.options, "show", "-P", "UnitPath"],
+            env=self.environment,
+            stdout=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
+        return f" {directory} " in f" {done.stdout.strip()} "
+
     def log(self, unit: str = SERVICE) -> str:
         return " ".join(["journalctl", *self.options, "-u", unit])
 
@@ -171,8 +182,7 @@ def check_available() -> None:
 
 def start() -> None:
     systemd = _to_change()
-    if not paths.is_set_up(paths.state_root()):
-        raise OSError("Nothing is configured yet; run 'mintweir setup' first.")
+    _require_setup()
     systemd.run("start", SOCKET)
     systemd.run("start", SERVICE)
 
@@ -189,6 +199,7 @@ def stop() -> bool:
 def restart(port: int) -> None:
     """Have the service use the current configuration, starting it if necessary."""
     systemd = _to_change()
+    _require_setup()
     systemd.hold(port)
     systemd.run("restart", SERVICE)
 
@@ -212,6 +223,12 @@ def show_status() -> int:
     print(f"Setup:     {shared}, in {paths.state_root()}")
     print(f"Log:       {systemd.log()}")
     return 0 if running else 1
+
+
+def _require_setup() -> None:
+    """Refuse to start what systemd would skip without an error."""
+    if not paths.is_set_up(paths.state_root()):
+        raise OSError("Nothing is configured yet; run 'mintweir setup' first.")
 
 
 def _to_change() -> _Systemd:
@@ -293,9 +310,19 @@ def _own_files(port: int) -> dict[Path, str]:
 
 
 def _users_units() -> Path:
+    """Return where the user's systemd looks for units of the user.
+
+    That is not where XDG_CONFIG_HOME says, if only a shell sets it.
+    """
+    usual = Path.home() / ".config" / "systemd" / "user"
     configured = os.environ.get("XDG_CONFIG_HOME", "")
-    base = Path(configured) if os.path.isabs(configured) else Path.home() / ".config"
-    return base / "systemd" / "user"
+    if not os.path.isabs(configured):
+        return usual
+
+    systemd = _systemd()
+    assert systemd is not None
+    chosen = Path(configured) / "systemd" / "user"
+    return chosen if systemd.reads(chosen) else usual
 
 
 def _written(files: dict[Path, str]) -> bool:

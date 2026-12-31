@@ -301,8 +301,11 @@ sudo usermod -aG mintweir-users "$USER"
 - **To manage it, put `sudo` in front** of every other command in this README: `sudo mintweir login`,
   `sudo mintweir service restart` and so on. Without it, you would manage your own.
 - **Neither the proxy nor the Azure commands run as root.** The packages create both accounts, and nobody can sign
-  in to them. `sudo` is needed to act for the whole machine, but the command continues as `mintweir-admin` at once;
-  only starting the service is left to root.
+  in to them. `sudo` is needed to act for the whole machine, but the command continues as one of them at once. Root
+  only starts the service, changes its own Copilot and Codex settings with `configure`, and reads or writes files
+  that you name, for example with `--output`.
+- **To sign in, use the code** that `sudo mintweir login` shows. `--method browser` cannot open a browser for the
+  account.
 - **systemd keeps the port** even while the service is stopped: a request then starts it again.
   `sudo mintweir service stop` stops both.
 - **To change to a proxy of your own**, run `mintweir setup` and then `mintweir configure`. Both can run at once, on
@@ -334,7 +337,9 @@ because other users of the machine could see it. The account's firewall must alr
 machine.
 
 **In a container without systemd**, run the proxy in the foreground with `mintweir start`
-after the setup. It only listens on `127.0.0.1`, so the clients must run in the same container.
+after the setup. It only listens on `127.0.0.1`, so the clients must run in the same container. If root starts it,
+it continues as the account `mintweir`, which must be able to read a file given with `--credentials` and to write to
+`MINTWEIR_RUNTIME_DIR`, if you set it.
 
 ## Use the models in Copilot CLI
 
@@ -354,7 +359,7 @@ need the proxy. To start one session on a specific deployment, use
 `configure` adds the available proxy models to your normal `~/.copilot/providers.json`,
 without any keys. It does not sign in, deploy, change defaults or rewrite an active session.
 It preserves existing entries, does nothing on a repeat run, and refuses conflicting
-entries. In an entry of its own it updates only the port. It never prunes or replaces one
+entries. In an entry of its own it updates only the port, and the command for the key when you change between a shared proxy and your own. It never prunes or replaces one
 either: if a sync retires a model or changes its underlying model ID, remove just that
 `litellm` model entry and rerun `configure`. Don't edit the provider list concurrently.
 

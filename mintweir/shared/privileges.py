@@ -74,12 +74,19 @@ def run_as(account: str, action: Callable[[], int]) -> int:
             except BaseException:
                 traceback.print_exc()
             finally:
-                sys.stdout.flush()
-                sys.stderr.flush()
-                # Not sys.exit: the rest of the program belongs to the caller.
-                os._exit(status)
+                try:
+                    sys.stdout.flush()
+                    sys.stderr.flush()
+                finally:
+                    # Not sys.exit: the rest of the program belongs to the caller.
+                    os._exit(status)
 
-        _, result = os.waitpid(child, 0)
+        try:
+            _, result = os.waitpid(child, 0)
+        except KeyboardInterrupt:
+            # The child received it as well, and may still have to clean up.
+            os.waitpid(child, 0)
+            raise
         return os.waitstatus_to_exitcode(result)
     else:
         raise NotImplementedError

@@ -1,6 +1,7 @@
 """The commands that configure clients, serve LiteLLM on loopback and check it."""
 
 from http.client import HTTPException
+from pathlib import Path
 import re
 import sys
 from typing import Any, ClassVar, override
@@ -35,8 +36,20 @@ from mintweir.shared import privileges, settings, system_state
 def _explain(error: Exception, command: str | None) -> str:
     """Describe an error, with the way to get access that a user lacks."""
     if isinstance(error, PermissionError) and system_state.in_use():
+        if system_state.is_elsewhere(error.filename):
+            return (
+                f"{error}. The shared proxy runs as the account "
+                f"{system_state.SERVICE_GROUP}, which needs access to it."
+            )
         return system_state.use_advice(command or "")
     return str(error)
+
+
+# These run as the account of the shared proxy, if root calls them. The others change
+# what belongs to root: its own clients, and systemd.
+AS_SERVICE = ("start", "check", "status", "stats", "watch", "report", "replay")
+# What the caller names, and may be able to use only with their own rights.
+NAMED_FILES = ("credentials", "existing_proxy_key", "directory", "output")
 
 
 class ProxyCommand(Command):
@@ -52,9 +65,26 @@ class ProxyCommand(Command):
         return _explain(error, self.name)
 
     @override
-    def prepare(self) -> None:
-        """Serve the shared setup as its own account, also in a container."""
-        if self.name == "start":
+    def prepare(self, ctx: click.Context) -> None:
+        """Give up root's rights on the shared setup, also in a container.
+
+        A file that the caller names is read or written with their own rights. The
+        proxy itself never keeps them: it needs files that its account can read.
+        """
+        if not privileges.to_give_up():
+            return
+        if self.name == "launch":
+            raise ValueError(
+                "launch would run Copilot as root. Run it without sudo, after "
+                "'mintweir setup' for a proxy of your own, or use the shared proxy "
+                "with 'mintweir configure'."
+            )
+
+        named = [name for name in NAMED_FILES if ctx.params.get(name) is not None]
+        for name in named:
+            # The account starts from another directory.
+            ctx.params[name] = Path(ctx.params[name]).absolute()
+        if self.name == "start" or (self.name in AS_SERVICE and not named):
             privileges.become(system_state.SERVICE_GROUP)
 
 
@@ -267,6 +297,11 @@ background = windows_app if windows_app.WINDOWS else service
 
 class BackgroundCommand(ProxyCommand):
     """A command for a proxy that runs in the background."""
+
+    @override
+    def explain(self, error: Exception) -> str:
+        # Its errors say what is missing; it is never membership in the group.
+        return str(error)
 
     @override
     def invoke(self, ctx: click.Context) -> Any:

@@ -29,6 +29,7 @@ from mintweir.proxy import address
 from mintweir.proxy import config as proxy_config
 from mintweir.proxy import credentials as proxy_credentials
 from mintweir.proxy import run as proxy_run
+from mintweir.setup import apply as setup_apply
 from mintweir.setup import command, screens
 from mintweir.setup.plan import Plan
 from mintweir.shared import paths, settings
@@ -521,6 +522,43 @@ class ScreenTests(SetupTestCase):
         self.assertEqual(status, 0, output)
         self.assertIn("skipping the firewall", output)
         self.assertEqual(self.azure.writes, [])
+
+
+class SharedSetupTests(SetupTestCase):
+    """What the part that is still root does after the other one."""
+
+    def set_up_as_root(self, outcome):
+        def run_as(account, action):
+            self.assertEqual(account, "mintweir-admin")
+            return action()
+
+        with (
+            mock.patch.object(command.privileges, "to_give_up", return_value=True),
+            mock.patch.object(command.privileges, "run_as", run_as),
+            mock.patch.object(command, "_configure", side_effect=outcome),
+            mock.patch.object(command.settings, "saved_port", return_value=4100),
+            mock.patch.object(command, "report") as report,
+        ):
+            status, output = self.cli("--non-interactive")
+        return status, output, report
+
+    def test_the_service_starts_after_success_only(self):
+        status, _, report = self.set_up_as_root([True])
+        self.assertEqual(status, 0)
+        report.assert_called_once_with(4100)
+
+        for outcome, expected in ([False], 0), (FoundryError("no"), 1):
+            status, _, report = self.set_up_as_root(outcome)
+            self.assertEqual(status, expected)
+            report.assert_not_called()
+
+    def test_a_firewall_that_cannot_be_changed_does_not_stop_the_service(self):
+        failure = setup_apply.FirewallNotChanged("Everything except the Azure firewall")
+        status, output, report = self.set_up_as_root(failure)
+
+        self.assertEqual(status, 1)
+        self.assertIn("Everything except the Azure firewall", output)
+        report.assert_called_once_with(4100)
 
 
 class LookTests(unittest.TestCase):

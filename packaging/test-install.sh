@@ -194,9 +194,19 @@ refused as mintweir-admin touch /usr/lib/mintweir/new
 refused as mintweir-admin touch /etc/systemd/system/new.service
 if with_systemd; then
     refused as member mintweir service stop
-    grep -q sudo "$work/refused" || fail "no hint about sudo for the service"
+    grep -q "run it with sudo" "$work/refused" || fail "no hint about sudo for the service"
     as member mintweir service status | grep -q "shared by this machine"
 fi
+
+# Root's rights end where they are not needed.
+mintweir stats
+mintweir report
+[ "$(stat -c %U "$state/.local/telemetry/report.html")" = mintweir ] ||
+    fail "root wrote where the proxy may"
+mintweir report --output "$work/report.html"
+[ "$(stat -c %U "$work/report.html")" = root ] || fail "the caller's file belongs to another"
+refused mintweir launch
+grep -q "without sudo" "$work/refused" || fail "launch does not say how to run it"
 
 say "The port stays with the proxy"
 refused take_port

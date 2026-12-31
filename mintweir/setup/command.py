@@ -8,7 +8,12 @@ interactive one does.
 import sys
 
 from mintweir.foundry.azure import FoundryError
-from mintweir.setup.apply import apply, apply_offline, report
+from mintweir.setup.apply import (
+    FirewallNotChanged,
+    apply,
+    apply_offline,
+    report,
+)
 from mintweir.setup.plan import (
     OfflinePlan,
     Plan,
@@ -18,8 +23,10 @@ from mintweir.setup.plan import (
 )
 from mintweir.shared import privileges, settings, system_state
 
-# The status of the process that configures a shared setup, if the user left it.
+# The status of the process that configures a shared setup, if the user left it, or if
+# only the last step failed.
 CANCELLED = 10
+FIREWALL_NOT_CHANGED = 11
 
 
 def setup(options: SetupOptions) -> int:
@@ -43,9 +50,9 @@ def setup(options: SetupOptions) -> int:
     if status == CANCELLED:
         print("Setup cancelled; nothing was changed.")
         return 0
-    if status == 0:
+    if status in (0, FIREWALL_NOT_CHANGED):
         report(settings.saved_port())
-    return status
+    return 1 if status == FIREWALL_NOT_CHANGED else status
 
 
 def _configure_status(options: SetupOptions, plan: Plan | OfflinePlan | None) -> int:
@@ -54,7 +61,7 @@ def _configure_status(options: SetupOptions, plan: Plan | OfflinePlan | None) ->
         return 0 if _configure(options, plan) else CANCELLED
     except (FoundryError, OSError) as error:
         print(f"Error: {error}", file=sys.stderr)
-        return 1
+        return FIREWALL_NOT_CHANGED if isinstance(error, FirewallNotChanged) else 1
 
 
 def _configure(options: SetupOptions, plan: Plan | OfflinePlan | None) -> bool:

@@ -13,6 +13,10 @@ from mintweir.shared.snapshot import check_snapshot_text, snapshot_path
 from mintweir.shared.upstream_credentials import responses_endpoint
 
 
+class FirewallNotChanged(FoundryError):
+    """The proxy is configured, but Azure may not admit this machine yet."""
+
+
 def apply(plan: Plan) -> None:
     """Configure the proxy for an account, changing Azure last and only if asked.
 
@@ -37,7 +41,7 @@ def apply(plan: Plan) -> None:
                 keep_existing=plan.old_ip is None,
             )
         except (FoundryError, OSError) as error:
-            raise FoundryError(
+            raise FirewallNotChanged(
                 "Everything except the Azure firewall is configured. Fix this "
                 "problem, then run 'mintweir firewall --keep-existing': "
                 f"{error}"

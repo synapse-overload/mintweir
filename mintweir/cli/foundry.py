@@ -43,11 +43,12 @@ class FoundryCommand(Command):
         return str(error)
 
     @override
-    def prepare(self) -> None:
+    def prepare(self, ctx: click.Context) -> None:
         """Talk to Azure as the account that owns the shared setup, not as root."""
         if self.name in OWN_SETUP:
             system_state.leave_shared_state()
         else:
+            system_state.continue_own_setup()
             # Before anything reads a file and reports a less helpful problem.
             system_state.require_root()
         # Setup still needs root afterwards, to start the service.

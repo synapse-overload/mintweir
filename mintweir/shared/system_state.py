@@ -81,6 +81,21 @@ def leave_shared_state() -> None:
             paths.use(paths.own_state())
 
 
+def continue_own_setup() -> None:
+    """Go on with a setup that a user began by signing in.
+
+    Until it is complete, it does not count as one: whoever only uses the shared proxy
+    must not lose it because of a sign-in.
+    """
+    if (paths.own_state() / ".secrets" / "azure-login.json").exists():
+        leave_shared_state()
+
+
+def is_elsewhere(filename: object) -> bool:
+    """Whether a file is known and does not belong to the shared state."""
+    return isinstance(filename, str) and not Path(filename).is_relative_to(STATE)
+
+
 def require_root() -> None:
     """Refuse to configure the shared proxy as another user.
 
