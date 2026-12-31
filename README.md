@@ -38,7 +38,7 @@ To get started:
 
 1. [Install](#install) the packages.
 2. **No Azure account yet, or no models in it:** [bootstrap a fresh subscription](#bootstrap-a-fresh-subscription).
-3. [Set up the machine](#set-up-a-machine).
+3. [Set up the proxy](#set-up-the-proxy).
 4. Use the models [in Copilot CLI](#use-the-models-in-copilot-cli) or
    [in Codex CLI](#use-a-foundry-profile-in-codex-cli).
 
@@ -92,20 +92,22 @@ The packages are not signed. To check a download, get
 [SHA256SUMS](https://github.com/synapse-overload/mintweir/releases/latest/download/SHA256SUMS) too and run
 `sha256sum --check --ignore-missing SHA256SUMS`.
 
-This adds the `mintweir` command and a system service, which starts with the machine once
-it is [set up](#set-up-a-machine).
+This adds the `mintweir` command. Nothing runs until you [set it up](#set-up-the-proxy), which takes no
+`sudo`.
 
 - **Upgrade:** install the files of a newer release the same way. Settings, keys and the port stay,
-  and a running service restarts. If the release still needs the runtime you have, only the small
-  `mintweir` file is needed.
-- **Remove:** remove both packages with `apt`, `dnf` or `zypper`. The keys and settings stay in
-  `/var/lib/mintweir` until you delete that directory; `apt purge` deletes it for you.
+  and a running proxy restarts, also those of other people who are signed in. If the release still needs
+  the runtime you have, only the small `mintweir` file is needed.
+- **Remove:** remove both packages with `apt`, `dnf` or `zypper`. Your keys and settings stay: delete
+  `~/.local/state/mintweir` and the two `mintweir` files in `~/.config/systemd/user` yourself. Those of a
+  [shared proxy](#share-one-proxy-on-a-linux-machine) stay in `/var/lib/mintweir`, unless you run `apt purge`.
+  [The rest](#what-removing-mintweir-leaves) is the same on every system.
 
 ### Windows
 
 Download [MintWeir-setup.exe](https://github.com/synapse-overload/mintweir/releases/latest/download/MintWeir-setup.exe)
 and run it. It installs for your user only, needs no administrator rights and contains everything,
-including Python. Then open a **new** terminal and [set up the machine](#set-up-a-machine).
+including Python. Then open a **new** terminal and [set up the proxy](#set-up-the-proxy).
 
 - **"Windows protected your PC":** the installer is [not signed yet](#code-signing-policy), and Windows
   warns about new files that few people have downloaded. To check yours first, compare the output of
@@ -116,33 +118,20 @@ including Python. Then open a **new** terminal and [set up the machine](#set-up-
   `mintweir launch` and `mintweir start` in your terminals first: the installer stops if they still run.
   Running the installer once more also repairs a damaged installation.
 - **Remove:** in the Windows settings, under **Apps**. It asks whether to delete your keys and settings
-  too, and keeps them unless you say so. The rest is up to you:
-  - the `litellm` entries in `~/.copilot/providers.json`, and the two `foundry` files in `~/.codex`;
-  - in the Azure portal, the firewall rule for this PC, under **Networking** of the account;
-  - the Azure key, which stays valid. To replace it, run `mintweir rotate-key --slot key1 --yes`
-    [before you remove MintWeir](#operations), or regenerate it in the portal. Other clients that use it
-    then need the new one.
+  too, and keeps them unless you say so. [The rest](#what-removing-mintweir-leaves) is up to you.
 - **Arm:** the installer is for x64. Windows 11 on Arm can emulate that, but nobody has tested it.
 
-**The rest of this README is written for the Linux packages.** On Windows:
+The rest of this README applies to Windows as well, except for the shared proxy. Where it names
+`/usr/lib/mintweir/lib/python3.15/site-packages`, look in
+`%LOCALAPPDATA%\Programs\MintWeir\Lib\site-packages`.
 
-| Where it says | Use |
-| --- | --- |
-| `sudo mintweir ...` | `mintweir ...`, in an ordinary terminal |
-| `sudo systemctl restart mintweir` | `mintweir service restart` |
-| `sudo systemctl stop mintweir.socket mintweir` | `mintweir service stop`, until you next sign in |
-| `sudo journalctl -u mintweir` | the file that `mintweir service status` names |
-| `/var/lib/mintweir` | `%LOCALAPPDATA%\mintweir` |
-| `/usr/lib/mintweir/lib/python3.15/site-packages` | `%LOCALAPPDATA%\Programs\MintWeir\Lib\site-packages` |
-| the group `mintweir-users` | nothing: the proxy is yours alone |
+### What removing MintWeir leaves
 
-After `mintweir setup`, the proxy starts without a window whenever you sign in. To prevent that, turn
-`MintWeir` off in Task Manager under **Startup apps**. The proxy keeps its port for as long as you are
-signed in, also while it restarts. Two limits come from running as your user:
-
-- Every program that you run can read the saved Azure key and sign-in.
-- While you are signed out, another user of the PC could listen on the port. Two people who use
-  MintWeir on one PC need different ports.
+- The `litellm` entries in `~/.copilot/providers.json`, and the two `foundry` files in `~/.codex`.
+- In the Azure portal, the firewall rule for this machine, under **Networking** of the account.
+- The Azure key, which stays valid. To replace it, run `mintweir rotate-key --slot key1 --yes`
+  [before you remove MintWeir](#operations), or regenerate it in the portal. Other clients that use it then
+  need the new one.
 
 ## Bootstrap a fresh subscription
 
@@ -154,8 +143,8 @@ and `Microsoft.Network`. That takes subscription-level permission; without it, a
 owner to register them under **Resource providers** in the Azure portal.
 
 ```sh
-sudo mintweir login
-sudo mintweir deploy --subscription SUB --resource-group RG --name ACCOUNT --location francecentral
+mintweir login
+mintweir deploy --subscription SUB --resource-group RG --name ACCOUNT --location francecentral
 ```
 
 The default deploys **no models**. It creates an `AIServices` account whose public
@@ -177,7 +166,7 @@ Azure can still reject a deployment if availability changes after the check, and
 deployments are not atomic. An account-only deployment leaves existing models in place.
 
 Once the account has a healthy Azure OpenAI deployment with Responses API support,
-[set up the machine](#set-up-a-machine).
+[set up the proxy](#set-up-the-proxy).
 
 ### Choose which models to deploy
 
@@ -188,7 +177,7 @@ own. To use other models:
    minute. Without a [selected account](#optional-azure-operations), also pass `--subscription SUB`.
 
    ```sh
-   sudo mintweir models --region francecentral
+   mintweir models --region francecentral
    ```
 
    It lists the `GlobalStandard` models that support the Responses API and have free quota and
@@ -198,9 +187,13 @@ own. To use other models:
 2. Copy the built-in list, then edit the copy. You can add, change and remove models.
 
    ```sh
-   sudo cp /usr/lib/mintweir/lib/python3*/site-packages/mintweir/data/foundry-models.json /var/lib/mintweir/.local/
-   sudo nano /var/lib/mintweir/.local/foundry-models.json
+   mkdir -p ~/.local/state/mintweir/.local
+   cp /usr/lib/mintweir/lib/python3*/site-packages/mintweir/data/foundry-models.json ~/.local/state/mintweir/.local/
+   nano ~/.local/state/mintweir/.local/foundry-models.json
    ```
+
+   For a shared proxy, use `/var/lib/mintweir/.local`, with `sudo`. On Windows, use
+   `%LOCALAPPDATA%\mintweir\.local`.
 
 3. [Deploy](#bootstrap-a-fresh-subscription) with `--max-quota` or `--capacity N`. The command
    prints which list it uses, and stops before it contacts Azure if the list has a mistake.
@@ -226,7 +219,7 @@ For example, this list deploys two models:
 
 - Your list replaces the built-in one, and an upgrade keeps it. Delete the file to return to the
   built-in list.
-- The file holds no secrets. Members of `mintweir-users` must be able to read it, because
+- The file holds no secrets. For a shared proxy, everyone must be able to read it, because
   `configure` does.
 - Removing a model from the list does not delete its deployment.
 - To add models to an existing account with `--max-quota`, list only the new ones, and pass
@@ -236,10 +229,10 @@ For example, this list deploys two models:
 [sync the deployments](#sync-deployments-from-azure). Any Azure OpenAI model with Responses API
 support works.
 
-## Set up a machine
+## Set up the proxy
 
 ```sh
-sudo mintweir setup
+mintweir setup
 ```
 
 It asks for what it cannot find out itself, usually only the port:
@@ -251,26 +244,69 @@ It asks for what it cannot find out itself, usually only the port:
 
 It shows a summary before it changes anything. Then it saves the account's key, its deployments
 and limits, the port and a new local proxy key in the [state directory](#where-files-are-kept), and
-starts the service. You can run it again at any time; an existing local proxy key is kept.
+starts the proxy. You can run it again at any time; an existing local proxy key is kept.
 
-**Then admit each person who uses the proxy**, including yourself, and have them sign in again:
-
-```sh
-sudo usermod -aG mintweir-users "$USER"
-```
-
-Members of this group can use the proxy, but cannot read the Azure key or change the configuration.
 Check the model list, which runs no billable inference:
 
 ```sh
 mintweir check
 ```
 
-The service is an ordinary systemd service: `sudo systemctl restart mintweir` restarts
-it, and `sudo journalctl -u mintweir` shows its log. systemd keeps the proxy's port open even while
-the service is stopped, so that no other user of the machine can listen there and receive your key
-and prompts. A request then starts the service again. To stop both, run
-`sudo systemctl stop mintweir.socket mintweir`.
+**The proxy is yours alone.** It runs in the background as your user and starts whenever you sign in:
+
+| Command | What it does |
+| --- | --- |
+| `mintweir service status` | shows whether it runs, its port and where its log is |
+| `mintweir service restart` | restarts it, for example after a sync |
+| `mintweir service stop` | stops it and lets go of the port, until `start` or the next sign-in |
+| `mintweir service start` | starts it |
+
+- **On Linux** it is a service of your own systemd, so `systemctl --user` and `journalctl --user` work, too.
+  To keep it running while you are signed out, run `loginctl enable-linger`. To prevent the start at sign-in,
+  run `systemctl --user disable mintweir`.
+- **On Windows** it is an app without a window. To prevent the start at sign-in, turn `MintWeir` off in Task
+  Manager under **Startup apps**.
+- **The port stays taken** while the proxy restarts or after a crash, so that no other user of the machine can
+  listen there and receive your key and prompts. That ends when you sign out. Two people on one machine need
+  different ports; `setup` suggests a free one.
+- **Every program that you run can read the saved Azure key and sign-in.** If you do not want that on Linux,
+  use a shared proxy instead.
+
+### Share one proxy on a Linux machine
+
+For a server, a machine with several users, or if your programs must not see the Azure key:
+
+```sh
+sudo mintweir setup
+```
+
+**Whoever runs `setup` decides**, as with Docker's system and rootless modes:
+
+| | `mintweir setup` | `sudo mintweir setup` |
+| --- | --- | --- |
+| **For** | you | everyone in the group `mintweir-users` |
+| **Runs as** | you, while you are signed in | the account `mintweir`, from boot |
+| **State directory** | `~/.local/state/mintweir` | `/var/lib/mintweir` |
+| **Who can read the Azure key** | your programs | the proxy and the account `mintweir-admin` |
+| **Who can read the Azure sign-in** | your programs | only the account `mintweir-admin` |
+
+Then admit each person who uses the proxy, including yourself, and have them sign in again:
+
+```sh
+sudo usermod -aG mintweir-users "$USER"
+```
+
+- **Members of the group** can use the proxy, but cannot read the Azure key or change the configuration. If they
+  have no proxy of their own, `configure`, `check` and `status` use the shared one.
+- **To manage it, put `sudo` in front** of every other command in this README: `sudo mintweir login`,
+  `sudo mintweir service restart` and so on. Without it, you would manage your own.
+- **Nothing runs as root.** The packages create both accounts, and nobody can sign in to them. `sudo` is needed to
+  act for the whole machine, but the command continues as `mintweir-admin` at once; only starting the service is
+  left to root.
+- **systemd keeps the port** even while the service is stopped: a request then starts it again.
+  `sudo mintweir service stop` stops both.
+- **To change to a proxy of your own**, run `mintweir setup` and then `mintweir configure`. Both can run at once, on
+  different ports.
 
 ### Without questions
 
@@ -279,17 +315,18 @@ For scripts, containers and images, after `login` or with a
 once:
 
 ```sh
-sudo mintweir setup --non-interactive --subscription SUB --resource-group RG --name ACCOUNT --port 32767 --firewall update
+mintweir setup --non-interactive --subscription SUB --resource-group RG --name ACCOUNT --port 32767 --firewall update
 ```
 
 `--firewall update` adds this machine's public address and leaves other rules alone; with
 `--old-ip IP` it replaces that address. `--firewall keep` changes nothing in Azure.
 
 **Without an Azure sign-in on that machine**, copy the snapshot from the `foundry-deployments`
-directory of a machine that has synced the account, `/var/lib/mintweir/.local/foundry-deployments`:
+directory of a machine that has synced the account, in `.local` of its
+[state directory](#where-files-are-kept):
 
 ```sh
-sudo mintweir setup --endpoint https://ACCOUNT.openai.azure.com --key-file FILE --snapshot SNAPSHOT.json --port 32767
+mintweir setup --endpoint https://ACCOUNT.openai.azure.com --key-file FILE --snapshot SNAPSHOT.json --port 32767
 ```
 
 `--key-file -` reads the Azure key from standard input. There is no flag for the key itself,
@@ -302,7 +339,7 @@ after the setup. It only listens on `127.0.0.1`, so the clients must run in the 
 ## Use the models in Copilot CLI
 
 Install GitHub Copilot CLI with saved-provider support (tested with 1.0.125). Run these commands in
-your usual signed-in terminal, without `sudo`, and without old `COPILOT_HOME`, `COPILOT_OFFLINE` or
+your usual signed-in terminal, without `sudo` and without old `COPILOT_HOME`, `COPILOT_OFFLINE` or
 provider environment overrides:
 
 ```sh
@@ -392,8 +429,8 @@ While the proxy runs, `mintweir status` shows each deployment's limits, usage,
 queue and counters. The wait limit, retries, queue size and more can be set in
 [`litellm.policy.yaml`](mintweir/data/litellm.policy.yaml), which lists
 the defaults. The packages install it in
-`/usr/lib/mintweir/lib/python3.15/site-packages/mintweir/data`; restart the
-service after a change, and keep a copy, because an upgrade replaces the file.
+`/usr/lib/mintweir/lib/python3.15/site-packages/mintweir/data`, where changing it takes `sudo`. Run
+`mintweir service restart` after a change, and keep a copy, because an upgrade replaces the file.
 [Rate limiting, diagnostics and telemetry](docs/rate-limiting.md)
 explains the behavior, the counters, and how to record local performance data. If 429s start
 right after a key change, check the key first: LiteLLM
@@ -425,7 +462,7 @@ rejected it.
 - `setup`, or the first start, generates a **separate local** `.secrets/proxy.key`, reused on restart.
   Copilot's provider configuration contains a command that reads only this key, not the
   Azure key.
-- Only members of `mintweir-users` can read it.
+- Only you can read it; that of a shared proxy, only members of `mintweir-users`.
 - It gives access to the models, not to the proxy's administration: the proxy answers only
   `POST /v1/responses`, `POST /v1/chat/completions`, `GET /v1/models` and its own status, and refuses
   every other route of LiteLLM with 404. Some of those would reveal the Azure key.
@@ -462,8 +499,8 @@ Azure CLI's default subscription, or the proxy's local key. To switch to another
 does not deploy, rename or regenerate anything.
 
 ```sh
-sudo mintweir target --subscription SUBSCRIPTION_ID --resource-group GROUP --name RESOURCE
-sudo mintweir target
+mintweir target --subscription SUBSCRIPTION_ID --resource-group GROUP --name RESOURCE
+mintweir target
 ```
 
 The second command shows the saved subscription, group and account without contacting Azure
@@ -471,7 +508,7 @@ or revealing a key. To switch accounts in the same group, `--name NEW_RESOURCE` 
 otherwise pass the full target. Then [sync the deployments](#sync-deployments-from-azure) and restart
 the service. With the same model aliases, clients need no reconfiguration.
 
-These commands change the configuration of the whole machine, so they need `sudo`.
+For a [shared proxy](#share-one-proxy-on-a-linux-machine), put `sudo` in front of each of these commands.
 
 ### Sign in to Azure
 
@@ -480,11 +517,11 @@ because it only uses the saved model key.
 
 | Situation | Command |
 | --- | --- |
-| Any machine, also over SSH: enter a code in a browser on another device | `sudo mintweir login` |
-| This machine has a browser; also for security keys and single sign-on | `sudo mintweir login --method browser` |
-| An Azure virtual machine with a managed identity | `sudo mintweir login --method managed-identity` |
+| Any machine, also over SSH: enter a code in a browser on another device | `mintweir login` |
+| This machine has a browser; also for security keys and single sign-on | `mintweir login --method browser` |
+| An Azure virtual machine with a managed identity | `mintweir login --method managed-identity` |
 | A guest account, or an account in several organizations | add `--tenant TENANT_ID` |
-| Sign out | `sudo mintweir logout` |
+| Sign out | `mintweir logout` |
 
 Your organization may block device codes; use the browser then. The sign-in is saved in the
 private `.secrets/azure-login.json`. It can manage everything that your Azure account can, so
@@ -492,26 +529,26 @@ sign out on a machine that you do not keep.
 
 Two others work without `login`: a service principal in `AZURE_CLIENT_ID`,
 `AZURE_TENANT_ID` and `AZURE_CLIENT_SECRET` (or `AZURE_CLIENT_CERTIFICATE_PATH`), which takes
-precedence, and an existing `az login`, which is used when nothing was saved. `sudo` passes on
-neither: name the variables in `sudo --preserve-env=AZURE_CLIENT_ID,AZURE_TENANT_ID,AZURE_CLIENT_SECRET`,
-and run `az login` as root.
+precedence, and an existing `az login`, which is used when nothing was saved. For a shared proxy, `sudo` has to
+pass the variables on, `sudo --preserve-env=AZURE_CLIENT_ID,AZURE_TENANT_ID,AZURE_CLIENT_SECRET`, and `az login`
+does not work.
 
 ### Operations
 
 | Operation on the selected account | Command |
 | --- | --- |
-| Refresh the local upstream key **without rotating** | `sudo mintweir credentials` |
-| Switch the local credential to an existing slot | `sudo mintweir credentials --slot key2` |
-| **Regenerate** one Azure key and refresh the local copy | `sudo mintweir rotate-key --slot key1 --yes` |
-| Update the firewall to this machine's current public IPv4 | `sudo mintweir firewall` |
-| Adopt an existing firewall rule on first use | `sudo mintweir firewall --old-ip PREVIOUS_PUBLIC_IPV4` |
-| Allow this machine too, next to the rules of others | `sudo mintweir firewall --keep-existing` |
-| Read deployment models, versions, and rate limits into the local proxy snapshot | `sudo mintweir sync-deployments` |
-| Report unallocated quota (not remaining TPM this minute) | `sudo mintweir quotas --region francecentral --deployment-type GlobalStandard --json` |
-| List the models that can be [deployed now](#choose-which-models-to-deploy) | `sudo mintweir models --region francecentral` |
-| **Deploy an account without models** | `sudo mintweir deploy --subscription SUB --resource-group RG --name ACCOUNT --location francecentral` |
-| **Deploy an account and the models of the [list](#choose-which-models-to-deploy) at their largest capacity** | `sudo mintweir deploy --subscription SUB --resource-group RG --name ACCOUNT --location francecentral --max-quota` |
-| Export key-free LiteLLM YAML from the current Azure deployments | `sudo mintweir render-config` |
+| Refresh the local upstream key **without rotating** | `mintweir credentials` |
+| Switch the local credential to an existing slot | `mintweir credentials --slot key2` |
+| **Regenerate** one Azure key and refresh the local copy | `mintweir rotate-key --slot key1 --yes` |
+| Update the firewall to this machine's current public IPv4 | `mintweir firewall` |
+| Adopt an existing firewall rule on first use | `mintweir firewall --old-ip PREVIOUS_PUBLIC_IPV4` |
+| Allow this machine too, next to the rules of others | `mintweir firewall --keep-existing` |
+| Read deployment models, versions, and rate limits into the local proxy snapshot | `mintweir sync-deployments` |
+| Report unallocated quota (not remaining TPM this minute) | `mintweir quotas --region francecentral --deployment-type GlobalStandard --json` |
+| List the models that can be [deployed now](#choose-which-models-to-deploy) | `mintweir models --region francecentral` |
+| **Deploy an account without models** | `mintweir deploy --subscription SUB --resource-group RG --name ACCOUNT --location francecentral` |
+| **Deploy an account and the models of the [list](#choose-which-models-to-deploy) at their largest capacity** | `mintweir deploy --subscription SUB --resource-group RG --name ACCOUNT --location francecentral --max-quota` |
+| Export key-free LiteLLM YAML from the current Azure deployments | `mintweir render-config` |
 
 **Quotas:** omit `--region` for discovery, or repeat `--region` or `--model` to filter. Without
 a selected account, pass `--subscription`.
@@ -522,7 +559,7 @@ a selected account, pass `--subscription`.
 2. Run `rotate-key --slot key1 --yes`. It leaves `key2` valid and saves the new `key1` privately.
 3. Restart the proxy when ready to use it.
 
-After an interrupted or ambiguous rotation, run `sudo mintweir credentials --slot key1` to
+After an interrupted or ambiguous rotation, run `mintweir credentials --slot key1` to
 refresh from Azure; do **not** regenerate again just to recover. Without `--slot`,
 `credentials` keeps a matching local key, otherwise it uses `key1`.
 
@@ -568,7 +605,7 @@ failures print a general message.
 
 | Reason | Codes | What to do |
 | --- | --- | --- |
-| Quota exhausted | `InsufficientQuota`, `QuotaExceeded` | Free quota by lowering other deployments, or request an increase in the Azure AI Foundry portal under **Management center > Quota** for the subscription and region. `sudo mintweir quotas --deployment-type GlobalStandard` shows what is unallocated. |
+| Quota exhausted | `InsufficientQuota`, `QuotaExceeded` | Free quota by lowering other deployments, or request an increase in the Azure AI Foundry portal under **Management center > Quota** for the subscription and region. `mintweir quotas --deployment-type GlobalStandard` shows what is unallocated. |
 | Model or capacity not available here | `SkuNotAvailable`, `DeploymentModelNotSupported`; preflight: version not listed or retired, or no regional capacity | Deploy in another region with `--location`, or [list another model or version](#choose-which-models-to-deploy). |
 | Capacity not allowed | `InvalidResourceProperties` when its message names a capacity; preflight: no valid size fits | Use a capacity within the model's minimum, maximum and step. `--max-quota` picks the largest valid one; with `--capacity N`, N must satisfy those limits. |
 | Azure data missing or inconsistent | preflight only | Check that the [Azure sign-in](#sign-in-to-azure) has access to the subscription and that the region name is right, then rerun. |
@@ -579,8 +616,8 @@ messages or request details, and nothing about the failure is saved.
 ### Sync deployments from Azure
 
 ```sh
-sudo mintweir sync-deployments
-sudo systemctl restart mintweir
+mintweir sync-deployments
+mintweir service restart
 ```
 
 The sync reads the selected account and changes neither Azure resources nor
@@ -623,15 +660,15 @@ A flag wins over its variable. The two `MINTWEIR_` variables must hold absolute 
 command, including `configure`, must use the same state directory, which the variable makes
 easy. Keep it on storage that survives a restart. The runtime directory can be a `tmpfs`.
 
-The packages keep the state in `/var/lib/mintweir`, shared by the service and everyone who
-uses it: keys are in `.secrets`; the model list, snapshots, firewall journals and telemetry are in
-`.local`.
-[Running from the source code](docs/run-from-source.md) uses the same two directories in the
-checkout. A copy installed from the Python wheel keeps them under:
+By default, the state is kept in one of these directories. Keys are in `.secrets`; the model list, snapshots,
+firewall journals, telemetry and the log on Windows are in `.local`.
 
-- Linux and macOS: `$XDG_STATE_HOME/mintweir`, by default
-  `~/.local/state/mintweir`.
-- Windows: `%LOCALAPPDATA%\mintweir`, like the app.
+| Your own proxy on Linux | A shared proxy on Linux | Windows |
+| --- | --- | --- |
+| `~/.local/state/mintweir`, or in `$XDG_STATE_HOME` | `/var/lib/mintweir` | `%LOCALAPPDATA%\mintweir` |
+
+[Running from the source code](docs/run-from-source.md) uses the same two directories in the
+checkout. A copy installed from the Python wheel uses the same as your own proxy.
 
 Nothing is moved from one place to the other.
 
