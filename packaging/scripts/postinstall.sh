@@ -24,6 +24,15 @@ if [ -d /run/systemd/system ]; then
     MINTWEIR_STATE_DIR="$state" \
         /usr/lib/mintweir/bin/python3 -I -m mintweir.proxy.service ||
         echo "The service was not restarted. Run 'sudo mintweir setup'."
+
+    # People who are signed in may run a proxy of their own. Only a running one is
+    # restarted, and nobody waits for it. Others get the new version when they sign in.
+    for user in $(systemctl list-units --state=active --plain --no-legend 'user@*.service' |
+        sed -n 's/^user@\([0-9]*\)\.service.*/\1/p'); do
+        timeout 30 systemctl --user --machine="$user@.host" --no-block \
+            try-restart mintweir.service 2>/dev/null ||
+            echo "If user $user runs a proxy: 'mintweir service restart' gives it this version."
+    done
 else
     echo "systemd is not running; start the proxy with 'mintweir start'."
 fi
