@@ -5,6 +5,11 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 import json
 import math
+import os
+import subprocess
+import sys
+import tempfile
+import textwrap
 from traceback import walk_tb
 from types import SimpleNamespace
 from typing import Any, override
@@ -2100,6 +2105,46 @@ class TokenizerTests(unittest.IsolatedAsyncioTestCase):
     def test_a_tokenizer_that_fails_to_load_falls_back_to_bytes(self):
         with patch("tiktoken.get_encoding", side_effect=OSError("offline")):
             self.assertIsNone(backoff.load_o200k())
+
+    def test_a_fresh_process_loads_the_tokenizer_without_the_network(self):
+        """This process may have LiteLLM's cache setting or a cached download."""
+        script = textwrap.dedent("""
+            import sys
+
+            def refuse_network(event, arguments):
+                if event in ("socket.getaddrinfo", "socket.connect"):
+                    raise OSError(f"network used: {arguments}")
+
+            sys.addaudithook(refuse_network)
+
+            from mintweir.proxy.server.backoff import load_o200k
+
+            count = load_o200k()
+            print(count and count("hello world"))
+        """)
+        cache_settings = {
+            "CUSTOM_TIKTOKEN_CACHE_DIR",
+            "DATA_GYM_CACHE_DIR",
+            "TIKTOKEN_CACHE_DIR",
+        }
+        environment = {
+            name: value
+            for name, value in os.environ.items()
+            if name not in cache_settings
+        }
+
+        with tempfile.TemporaryDirectory() as empty:
+            # tiktoken keeps its downloads in the temporary directory.
+            environment.update(TMPDIR=empty, TEMP=empty, TMP=empty)
+            result = subprocess.run(
+                [sys.executable, "-c", script],
+                env=environment,
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+
+        self.assertEqual(result.stdout.strip(), "2", result.stderr)
 
 
 class RouteLimitTests(unittest.IsolatedAsyncioTestCase):

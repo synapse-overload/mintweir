@@ -11,6 +11,7 @@ from mintweir.foundry import capacity as foundry_capacity
 from mintweir.foundry.account import AccountSelection
 from mintweir.foundry.azure import FoundryError
 from mintweir.shared import paths
+from mintweir.shared.models import ModelList, model_list
 
 DEFAULT_LOCATION = "francecentral"
 
@@ -38,12 +39,20 @@ class DeployOptions:
 
 def deploy(options: DeployOptions) -> None:
     """Create the resource group if needed and deploy the template."""
+    # First, so that a mistake in the user's file stops the command before the
+    # journal records a request, and before Azure receives one.
+    try:
+        listed = model_list()
+    except ValueError as error:
+        raise FoundryError(str(error)) from None
+
+    if options.max_quota or options.capacity:
+        kind = "your own" if listed.is_users else "built-in"
+        print(f"Model list ({kind}): {listed.path}", flush=True)
+
+    template = deployment_template(listed.models)
     target = foundry_account.resolve_target(options.account, allow_generate=True)
     public_ip = azure.egress_ip(options.public_ip)
-
-    # Before the journal records a request, so that a mistake in the models file
-    # does not leave a deployment behind that Azure never received.
-    template = deployment_template()
     register_providers(target.subscription)
 
     journal = firewall.deployment(
@@ -71,12 +80,16 @@ def deploy(options: DeployOptions) -> None:
         }
 
         if options.max_quota:
-            capacities = foundry_capacity.maximum_capacities(
-                target.subscription, options.location
-            )
             if account_exists:
-                require_new_model_aliases(target, capacities)
+                require_new_model_aliases(target, listed)
 
+            preflight = foundry_capacity.maximum_capacities(
+                target.subscription, options.location, listed.models
+            )
+            for reason in preflight.skipped:
+                print(f"Skipping {reason}", flush=True)
+
+            capacities = preflight.capacities
             summary = ", ".join(f"{alias}={n}" for alias, n in capacities.items())
             print(f"Preflight capacity units: {summary}", flush=True)
 
@@ -156,7 +169,7 @@ def deployment_target_exists(target: foundry_account.Target) -> tuple[bool, bool
 
 
 def require_new_model_aliases(
-    target: foundry_account.Target, capacities: dict[str, int]
+    target: foundry_account.Target, listed: ModelList
 ) -> None:
     """Stop --max-quota from resizing deployments that already exist."""
     deployments = foundry_account.read_deployments(target)
@@ -167,26 +180,22 @@ def require_new_model_aliases(
         )
 
     existing = {row["name"].casefold() for row in deployments}
-    if collisions := existing.intersection(capacities):
+    aliases = [model["alias"] for model in listed.models]
+    if collisions := [alias for alias in aliases if alias.casefold() in existing]:
         raise FoundryError(
             "--max-quota is for new deployments and will not resize existing "
-            f"aliases: {', '.join(sorted(collisions))}. "
-            "No Azure resources were changed."
+            f"aliases: {', '.join(collisions)}. To add other models, leave these "
+            f"out of {paths.user_models()}. No Azure resources were changed."
         )
 
 
-def deployment_template() -> dict[str, Any]:
-    """Return the compiled template with the current foundry-models.json.
+def deployment_template(models: list[dict[str, Any]]) -> dict[str, Any]:
+    """Return the compiled template with these models.
 
-    Compiling main.bicep copied that file into a variable. Read it again, so that
-    choosing another model or version does not need the Bicep compiler.
+    Compiling main.bicep copied the built-in list into a variable. Replace it, so
+    that choosing another model or version does not need the Bicep compiler.
     """
     template: dict[str, Any] = json.loads(paths.TEMPLATE.read_bytes())
-    try:
-        models = json.loads(paths.MODELS.read_bytes())
-    except ValueError as error:
-        raise FoundryError(f"{paths.MODELS} is not valid JSON: {error}") from None
-
     template["variables"][MODELS_VARIABLE] = models
     return template
 

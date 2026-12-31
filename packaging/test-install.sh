@@ -134,6 +134,18 @@ refused as member cat "$state/.secrets/azure-login.json"
 refused as member mintweir setup --endpoint x
 grep -q sudo "$work/refused" || fail "no hint about sudo"
 
+# The user's own model list, as the README says to create it.
+models=$state/.local/foundry-models.json
+cp /usr/lib/mintweir/lib/python3*/site-packages/mintweir/data/foundry-models.json "$models"
+sed -i 's/922000/123456/' "$models"
+rm /home/member/.copilot/providers.json
+as member mintweir configure
+as member grep -q 123456 /home/member/.copilot/providers.json || fail "the model list is not used"
+chmod 600 "$models"
+refused as member mintweir configure
+grep -q "sudo chmod 644 $models" "$work/refused" || fail "no hint about the model list"
+chmod 644 "$models"
+
 refused as stranger mintweir check
 grep -q mintweir-users "$work/refused" || fail "no hint about the group"
 refused as stranger cat "$state/.secrets/proxy.key"
@@ -164,7 +176,9 @@ fi
 
 say "Install again, as an upgrade does"
 key=$(cksum <"$state/.secrets/proxy.key")
+list=$(cksum <"$models")
 install
+[ "$list" = "$(cksum <"$models")" ] || fail "the model list changed"
 [ "$key" = "$(cksum <"$state/.secrets/proxy.key")" ] || fail "the local key changed"
 if with_systemd; then
     systemctl is-active mintweir || fail "the upgrade stopped the service"

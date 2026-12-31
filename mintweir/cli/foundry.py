@@ -17,9 +17,9 @@ from mintweir.cli.options import (
     state_flag,
     takes,
 )
+from mintweir.foundry import catalog, keys, sync
 from mintweir.foundry import deploy as foundry_deploy
 from mintweir.foundry import firewall as foundry_firewall
-from mintweir.foundry import keys, sync
 from mintweir.foundry import login as foundry_login
 from mintweir.foundry import quotas as foundry_quotas
 from mintweir.foundry.account import AccountSelection
@@ -131,14 +131,14 @@ def logout() -> None:
 @click.option(
     "--capacity",
     type=click.IntRange(1, 1000),
-    help="Deploy all four models at a fixed capacity.",
+    help="Deploy every model of the list at a fixed capacity.",
 )
 @click.option(
     "--max-quota",
     is_flag=True,
     help=(
-        "Deploy all four models at their largest preflighted capacity "
-        "(default: no models)."
+        "Deploy the models of the list at their largest preflighted capacity, "
+        "skipping any that is unavailable (default: no models)."
     ),
 )
 @click.option("--public-ip", help="Public IPv4 (otherwise discovered via ipify.org).")
@@ -152,7 +152,11 @@ def logout() -> None:
 )
 @takes(foundry_deploy.DeployOptions)
 def deploy(options: foundry_deploy.DeployOptions) -> None:
-    """Create a resource group and deploy the account template."""
+    """Create a resource group and deploy the account template.
+
+    The list of models is the built-in one, unless your own exists at
+    .local/foundry-models.json in the state directory.
+    """
     foundry_deploy.deploy(options)
 
 
@@ -214,6 +218,25 @@ def rotate_key(options: keys.RotateKeyOptions) -> None:
 def quotas(options: foundry_quotas.QuotaOptions) -> None:
     """List and filter regional quota meters."""
     foundry_quotas.quotas(options)
+
+
+@commands.command("models")
+@click.option(
+    "--subscription", help="Azure subscription (defaults to selected target)."
+)
+@click.option(
+    "--region", multiple=True, help="Azure region; repeat to select multiple."
+)
+@click.option("--json", is_flag=True, help="Emit machine-readable JSON.")
+@state_flag
+@takes(catalog.ModelsOptions)
+def models(options: catalog.ModelsOptions) -> None:
+    """List the models that can be deployed now.
+
+    FreeQuota and MaxCapacity are in capacity units, as for deploy --capacity.
+    Without --region, this checks every region, which takes about a minute.
+    """
+    catalog.models(options)
 
 
 @commands.command("firewall")

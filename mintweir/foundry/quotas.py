@@ -31,10 +31,7 @@ class QuotaOptions:
 
 def quotas(options: QuotaOptions) -> None:
     """Print the unallocated quota in the requested regions."""
-    subscription = options.subscription
-    if subscription is None:
-        subscription = _selected_subscription()
-    subscription = account.subscription_id(subscription)
+    subscription = requested_subscription(options.subscription)
 
     regions = list(options.region) or discover_regions(subscription)
     rows = _collect_quota_rows(options, subscription, regions)
@@ -54,7 +51,14 @@ def quotas(options: QuotaOptions) -> None:
     elif not rows:
         print("No matching quota meters. Remove a filter or use --include-zero.")
     else:
-        _print_quota_table(rows)
+        print_table(rows)
+
+
+def requested_subscription(requested: str | None) -> str:
+    """Return the ID of the requested subscription, or of the selected account's."""
+    if requested is None:
+        requested = _selected_subscription()
+    return account.subscription_id(requested)
 
 
 def _selected_subscription() -> str:
@@ -205,7 +209,7 @@ def _quota_scale(label: str) -> int:
     return 1
 
 
-def _print_quota_table(rows: list[dict[str, Any]]) -> None:
+def print_table(rows: list[dict[str, Any]]) -> None:
     """Print the rows under their field names, which are the same in each."""
     widths = {
         column: max(len(column), *(len(str(row[column])) for row in rows))

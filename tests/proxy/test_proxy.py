@@ -330,6 +330,33 @@ class ProxyTests(unittest.TestCase):
                 efforts = model["capabilities"]["supports"]["reasoning_effort"]
                 self.assertIn("medium", efforts)
 
+    def test_configure_uses_the_limits_of_the_users_model_list(self):
+        self.seed_catalog(deployment("mine", model="gpt-test"))
+        path = self.directory / "providers.json"
+        entry = {"alias": "mine", "name": "gpt-test", "version": "1"}
+        limits = {
+            "max_prompt_tokens": 1000,
+            "max_output_tokens": 100,
+            "reasoning_efforts": ["low"],
+        }
+        user_models = paths.user_models()
+        user_models.write_text(json.dumps([entry | limits]), encoding="utf-8")
+
+        arguments = ["configure", "--providers-file", str(path), "--port", "4000"]
+        self.assertEqual(proxy_cli.main(arguments), 0, self.stderr.getvalue())
+
+        (model,) = json.loads(path.read_text(encoding="utf-8"))["models"]
+        self.assertEqual(model["maxPromptTokens"], 1000)
+        self.assertEqual(model["capabilities"]["supports"]["reasoning_effort"], ["low"])
+
+        # A mistake in the list is reported, and nothing is written.
+        path.unlink()
+        user_models.write_text("[{", encoding="utf-8")
+
+        self.assertEqual(proxy_cli.main(arguments), 1)
+        self.assertIn(str(user_models), self.stderr.getvalue())
+        self.assertFalse(path.exists())
+
     def test_configure_completes_an_entry_written_without_capabilities(self):
         self.seed_catalog(
             deployment("astra", model="gpt-6.2-astra"),

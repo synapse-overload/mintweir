@@ -60,6 +60,7 @@ FLAGS: dict[str, dict[str, Any]] = {
         "--include-zero": False,
         "--json": False,
     },
+    "models": STATE | {"--subscription": None, "--region": (), "--json": False},
     "firewall": ACCOUNT
     | {"--public-ip": None, "--old-ip": None, "--keep-existing": False},
     "sync-deployments": ACCOUNT,

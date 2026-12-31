@@ -1,5 +1,7 @@
 """Azure Resource Manager requests, and IP discovery, for account operations."""
 
+from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from functools import cache
 import ipaddress
 import re
@@ -21,6 +23,7 @@ RESOURCES_API = "2021-04-01"
 COGNITIVE_SERVICES_API = "2025-06-01"
 
 READ_RETRIES = 3
+PARALLEL_REQUESTS = 8
 CONNECTION_TIMEOUT = 30
 READ_TIMEOUT = 120
 POLL_SECONDS = 5
@@ -149,6 +152,26 @@ def listing(
 
         # The link already carries the API version and the query.
         path, query = link, None
+
+
+def in_parallel[Item, Result](
+    work: Callable[[Item], Result], items: Iterable[Item]
+) -> list[Result]:
+    """Run ``work``, which sends requests, for several items at a time.
+
+    Azure takes seconds to answer some reads. The first item runs alone, because
+    its request obtains the access token that the others then share.
+    """
+    first, *rest = items
+    results = [work(first)]
+
+    pool = ThreadPoolExecutor(PARALLEL_REQUESTS)
+    try:
+        results.extend(pool.map(work, rest))
+    finally:
+        # After an error or Ctrl-C, do not start what is still waiting.
+        pool.shutdown(cancel_futures=True)
+    return results
 
 
 def exists(path: str, api_version: str, *, action: str, method: str = "GET") -> bool:
