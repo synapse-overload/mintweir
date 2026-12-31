@@ -25,9 +25,10 @@ import time
 from typing import IO, override
 
 from mintweir.proxy import address, control, credentials
+from mintweir.proxy.address import open_listener
 from mintweir.proxy.check import get_json
 from mintweir.proxy.config import prepare_proxy, write_config
-from mintweir.proxy.process import open_listener, set_proxy_runtime, spawn_server
+from mintweir.proxy.process import set_proxy_runtime, spawn_server
 from mintweir.proxy.server.main import STATUS_PATH
 from mintweir.proxy.supervisor import State, Supervisor
 from mintweir.shared import ownership, paths, settings, system_state
@@ -59,9 +60,9 @@ if sys.platform == "win32":
 else:
     NO_WINDOW = DETACHED = 0
 
-# By its name: in the app itself, __name__ is "__main__", whose messages would not
-# reach the log of this package.
-log = logging.getLogger("mintweir.proxy.windows_app")
+# In the app itself, __name__ is "__main__", whose messages would not reach the log
+# of this package.
+log = logging.getLogger(__spec__.name)
 
 
 # --- The installation ---------------------------------------------------------
@@ -95,14 +96,18 @@ def check_available() -> None:
     )
 
 
+def _command() -> str:
+    """Return what starts the app, at sign-in and otherwise."""
+    return f'"{program()}\\pythonw.exe" -I -m {__spec__.name} run'
+
+
 def register() -> None:
     """Start the app whenever this user signs in."""
     if sys.platform == "win32":
         import winreg
 
-        command = f'"{program()}\\pythonw.exe" -I -m {__spec__.name} run'
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
-            winreg.SetValueEx(key, RUN_VALUE, 0, winreg.REG_SZ, command)
+            winreg.SetValueEx(key, RUN_VALUE, 0, winreg.REG_SZ, _command())
 
 
 def unregister() -> None:
@@ -126,9 +131,9 @@ def status() -> State | None:
     return _ask("status")
 
 
-def holds_port() -> bool:
-    """Whether the app may be what is using its configured port."""
-    return available() and status() is not None
+def holds_port(port: int) -> bool:
+    """Whether the running app is what uses this port."""
+    return available() and (state := status()) is not None and state.port == port
 
 
 def start() -> None:
@@ -165,7 +170,7 @@ def stop() -> bool:
     return True
 
 
-def reload(port: int) -> None:
+def restart(port: int) -> None:
     """Have the app use the current configuration, starting it if necessary.
 
     Its port stays taken, unless that is what changed.
@@ -178,19 +183,6 @@ def reload(port: int) -> None:
 
     _ask("restart")
     _wait_for_answer(replaced=state.since)
-
-
-def restart(port: int) -> bool:
-    """Start the app at every sign-in, and now with the new configuration.
-
-    Returns False where there is no app. Waits until the proxy accepts requests.
-    """
-    if not available():
-        return False
-
-    register()
-    reload(port)
-    return True
 
 
 def show_status() -> int:
@@ -213,7 +205,7 @@ def show_status() -> int:
 
 def _ask(command: control.Command) -> State | None:
     try:
-        token = _token_file().read_text(encoding="ascii").encode("ascii")
+        token = _token_file().read_bytes()
     except FileNotFoundError:
         return None
     return control.ask(control.address_for(paths.state_root()), token, command)
@@ -222,7 +214,7 @@ def _ask(command: control.Command) -> State | None:
 def launch() -> subprocess.Popen[bytes]:
     """Run the app as Windows does when the user signs in."""
     return subprocess.Popen(
-        [str(program() / "pythonw.exe"), "-I", "-m", __spec__.name, "run"],
+        _command(),
         cwd=Path.home(),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
@@ -247,15 +239,16 @@ def _wait_for_answer(
         with contextlib.suppress(OSError):
             state = status()
 
-        if state is None and ended:
-            raise OSError(f"The app ended; its log is {_log_file()}.")
-        if state is not None and state.problem:
+        if state is None:
+            if ended:
+                raise OSError(f"The app ended; its log is {_log_file()}.")
+        elif state.problem:
             raise OSError(
                 f"The proxy cannot start: {state.problem} The app keeps trying; its "
                 f"log is {_log_file()}."
             )
-        # Only the app's own port may receive the key.
-        if state is not None and state.running and state.since != replaced:
+        elif state.running and state.since != replaced:
+            # Only the app's own port may receive the key.
             with contextlib.suppress(OSError, HTTPException, ValueError):
                 token = credentials.proxy_key(credentials.default_key_path())
                 get_json(state.port, token, STATUS_PATH, timeout=5)
@@ -395,7 +388,7 @@ class LogFile(RotatingFileHandler):
 
 
 class _LogStream(io.TextIOBase):
-    """Takes what is printed; a process without a window has nowhere else."""
+    """Takes standard error, which a process without a window does not have."""
 
     @override
     def write(self, text: str) -> int:
@@ -407,7 +400,7 @@ class _LogStream(io.TextIOBase):
 
 @contextlib.contextmanager
 def _logging() -> Iterator[None]:
-    """Send this package's messages, and everything printed, to the log."""
+    """Send this package's messages, and all of standard error, to the log."""
     paths.logs().mkdir(mode=0o700, parents=True, exist_ok=True)
     handler = LogFile(_log_file())
     logger = logging.getLogger("mintweir")

@@ -15,9 +15,7 @@ import time
 from typing import override
 import unittest
 from unittest.mock import Mock, patch
-import uuid
 
-from mintweir import cli
 from mintweir.foundry.account import Target
 from mintweir.foundry.azure import FoundryError
 from mintweir.proxy import address, credentials, windows_app
@@ -27,6 +25,7 @@ from mintweir.setup import apply as setup_apply
 from mintweir.setup.plan import Plan, check_port
 from mintweir.shared import paths, settings, system_state
 from mintweir.shared.upstream_credentials import BASE_VAR, KEY_VAR
+from tests.helpers import run_cli
 
 KEY = "made-up-upstream-key"
 STAND_IN = "import sys; print('serving', flush=True); sys.stdin.read()"
@@ -43,8 +42,7 @@ class AppTestCase(unittest.TestCase):
         (self.program / windows_app.MARKER).touch()
 
         self.enterContext(patch.dict(os.environ))
-        for name in (paths.STATE_VARIABLE, paths.RUNTIME_VARIABLE, BASE_VAR, KEY_VAR):
-            os.environ.pop(name, None)
+        windows_app.ignore_terminal()
         self.enterContext(patch.object(paths, "state_root", return_value=self.state))
         self.enterContext(patch.object(windows_app, "WINDOWS", True))
         self.enterContext(
@@ -139,12 +137,13 @@ class RunningAppTests(AppTestCase):
 
         state = self.running()
         self.assertEqual((state.port, state.running), (self.port, True))
-        self.assertTrue(windows_app.holds_port())
+        self.assertTrue(windows_app.holds_port(self.port))
+        self.assertFalse(windows_app.holds_port(self.port + 1))
         self.assert_taken(self.port)
 
         self.assertTrue(windows_app.stop())
         self.assertIsNone(windows_app.status())
-        self.assertFalse(windows_app.holds_port())
+        self.assertFalse(windows_app.holds_port(self.port))
         self.assertFalse(windows_app.stop())
         self.assertEqual(address.launch_port(self.port), self.port)
 
@@ -231,11 +230,10 @@ class RunningAppTests(AppTestCase):
         self.set_up()
         windows_app.start()
 
-        self.assertTrue(windows_app.restart(self.port))
+        windows_app.restart(self.port)
 
         self.assertEqual((len(self.threads), len(self.servers)), (1, 2))
         self.assertIsNotNone(self.servers[0].poll())
-        self.registered.assert_called_with()
 
     def test_restart_with_another_port_moves_the_app(self):
         self.set_up()
@@ -243,7 +241,7 @@ class RunningAppTests(AppTestCase):
         old, new = self.port, address.launch_port(0)
         settings.save(port=new)
 
-        self.assertTrue(windows_app.restart(new))
+        windows_app.restart(new)
 
         self.assertEqual(self.running().port, new)
         self.assertEqual(address.launch_port(old), old)
@@ -251,14 +249,9 @@ class RunningAppTests(AppTestCase):
     def test_restart_starts_an_app_that_does_not_run(self):
         self.set_up()
 
-        self.assertTrue(windows_app.restart(self.port))
+        windows_app.restart(self.port)
 
         self.assertTrue(self.running().running)
-
-    def test_restart_does_nothing_without_the_app(self):
-        with patch.object(windows_app, "available", return_value=False):
-            self.assertFalse(windows_app.restart(self.port))
-        self.registered.assert_not_called()
 
     def test_the_terminal_cannot_change_what_the_app_uses(self):
         self.set_up()
@@ -413,13 +406,13 @@ class LogTests(unittest.TestCase):
 if sys.platform == "win32":
     import winreg
 
+    from tests.helpers import scratch_registry_key
+
     class SignInTests(unittest.TestCase):
         @override
         def setUp(self):
-            self.key = rf"Software\MintWeirTests-{uuid.uuid4().hex}"
+            self.key = scratch_registry_key(self)
             self.enterContext(patch.object(windows_app, "RUN_KEY", self.key))
-            winreg.CreateKey(winreg.HKEY_CURRENT_USER, self.key).Close()
-            self.addCleanup(winreg.DeleteKey, winreg.HKEY_CURRENT_USER, self.key)
 
         def value(self):
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, self.key) as key:
@@ -444,19 +437,10 @@ if sys.platform == "win32":
 
 
 class CommandTests(AppTestCase):
-    def run_command(self, *arguments):
-        output, errors = io.StringIO(), io.StringIO()
-        with (
-            contextlib.redirect_stdout(output),
-            contextlib.redirect_stderr(errors),
-        ):
-            status = cli.main(list(arguments))
-        return status, output.getvalue(), errors.getvalue()
-
     def test_status_of_a_running_app(self):
         state = State(4100, True, time.time(), 2, None)
         with patch.object(windows_app, "status", return_value=state):
-            status, output, _ = self.run_command("service", "status")
+            status, output, _ = run_cli("service", "status")
 
         self.assertEqual(status, 0)
         for text in ("running", "4100", "2", str(paths.logs() / "proxy.log")):
@@ -465,7 +449,7 @@ class CommandTests(AppTestCase):
     def test_status_of_an_app_that_waits_to_try_again(self):
         state = State(4100, False, None, 7, "The server ended with status 3.")
         with patch.object(windows_app, "status", return_value=state):
-            status, output, _ = self.run_command("service", "status")
+            status, output, _ = run_cli("service", "status")
 
         self.assertEqual(status, 1)
         self.assertIn("starting", output)
@@ -473,7 +457,7 @@ class CommandTests(AppTestCase):
 
     def test_status_of_a_stopped_app(self):
         with patch.object(windows_app, "status", return_value=None):
-            status, output, _ = self.run_command("service", "status")
+            status, output, _ = run_cli("service", "status")
 
         self.assertEqual(status, 1)
         self.assertIn("stopped", output)
@@ -483,14 +467,14 @@ class CommandTests(AppTestCase):
         with (
             patch.object(windows_app, "start") as start,
             patch.object(windows_app, "stop", return_value=True) as stop,
-            patch.object(windows_app, "reload") as reload,
+            patch.object(windows_app, "restart") as restart,
         ):
             for name in ("start", "stop", "restart"):
-                self.assertEqual(self.run_command("service", name)[0], 0)
+                self.assertEqual(run_cli("service", name)[0], 0)
 
         start.assert_called_once_with()
         stop.assert_called_once_with()
-        reload.assert_called_once_with(4100)
+        restart.assert_called_once_with(4100)
 
     def test_without_the_app_the_commands_say_what_to_use(self):
         for shared, advice in ((False, "mintweir start"), (True, "sudo systemctl")):
@@ -500,7 +484,7 @@ class CommandTests(AppTestCase):
                     patch.object(windows_app, "available", return_value=False),
                     patch.object(system_state, "in_use", return_value=shared),
                 ):
-                    status, _, errors = self.run_command("service", name)
+                    status, _, errors = run_cli("service", name)
                     self.assertEqual(status, 1)
                     self.assertIn(advice, errors)
                     self.assertEqual(errors.count("\n"), 1)
@@ -508,7 +492,7 @@ class CommandTests(AppTestCase):
     def test_start_in_the_foreground_names_the_running_app(self):
         self.set_up()
         with patch.object(windows_app, "holds_port", return_value=True):
-            status, _, errors = self.run_command("start")
+            status, _, errors = run_cli("start")
 
         self.assertEqual(status, 1)
         self.assertIn("mintweir service stop", errors)
@@ -517,12 +501,13 @@ class CommandTests(AppTestCase):
 class SetupTests(AppTestCase):
     def test_setup_starts_the_app(self):
         with (
-            patch.object(windows_app, "restart", return_value=True) as restart,
+            patch.object(windows_app, "restart") as restart,
             contextlib.redirect_stdout(io.StringIO()) as output,
         ):
             setup_apply._start_app(4100)
             setup_apply._report(4100)
 
+        self.registered.assert_called_once_with()
         restart.assert_called_once_with(4100)
         self.assertIn("http://127.0.0.1:4100/v1", output.getvalue())
         self.assertIn("mintweir configure", output.getvalue())
@@ -537,7 +522,7 @@ class SetupTests(AppTestCase):
             patch.object(
                 setup_apply.foundry_firewall, "update", side_effect=OSError("denied")
             ),
-            patch.object(windows_app, "restart", return_value=True) as restart,
+            patch.object(windows_app, "restart") as restart,
             contextlib.redirect_stdout(io.StringIO()),
             self.assertRaisesRegex(FoundryError, "Everything except"),
         ):

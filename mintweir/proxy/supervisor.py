@@ -122,15 +122,14 @@ class Supervisor:
             while process.poll() is None and not self._interrupted():
                 self._changed.wait(POLL_SECONDS)
 
-            if not self._interrupted():
-                self._restarts += 1
-
     def _ended(self, process: subprocess.Popen[bytes]) -> None:
+        """Record that no server runs, and whether that was wanted."""
         with self._changed:
             self._since = None
-            wanted = self._interrupted()
-        if not wanted:
-            self._report(f"The server ended with status {process.returncode}.")
+            if self._interrupted():
+                return
+            self._restarts += 1
+        self._report(f"The server ended with status {process.returncode}.")
 
     def _pause(self) -> None:
         """Wait before the next attempt, unless someone asks for something."""

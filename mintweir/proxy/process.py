@@ -12,7 +12,7 @@ import sys
 import sysconfig
 from typing import Any
 
-from mintweir.proxy.address import HOST, port_unavailable
+from mintweir.proxy.address import HOST, open_listener
 from mintweir.proxy.server.main import LISTENER_VARIABLE, STANDARD_INPUT
 from mintweir.shared import paths
 
@@ -87,8 +87,7 @@ def clean_exit_on_sigterm() -> Iterator[None]:
         signal.signal(signal.SIGTERM, previous)
 
 
-@contextmanager
-def own_port(port: int) -> Iterator[socket.socket]:
+def own_port(port: int) -> socket.socket:
     """Listen on the port before the server exists, which then takes it over.
 
     LiteLLM loads for up to a minute before it opens a port. Another user of
@@ -96,8 +95,7 @@ def own_port(port: int) -> Iterator[socket.socket]:
     Only listening prevents that: a port that is merely bound can be taken.
     Clients that connect early wait until the server answers.
     """
-    with _systemd_listener(port) or open_listener(port) as listener:
-        yield listener
+    return _systemd_listener(port) or open_listener(port)
 
 
 def _systemd_listener(port: int) -> socket.socket | None:
@@ -118,24 +116,6 @@ def _systemd_listener(port: int) -> socket.socket | None:
             f"systemd listens on {address}, but the proxy is configured for port "
             f"{port}. Run 'sudo mintweir setup' again."
         )
-    return listener
-
-
-def open_listener(port: int) -> socket.socket:
-    """Listen on the port so that no other program can, or raise ValueError."""
-    listener = socket.socket()
-    try:
-        if sys.platform == "win32":
-            # There, SO_REUSEADDR would let another program listen as well.
-            listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        else:
-            # A restart must not wait for the old connections to expire.
-            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        listener.bind((HOST, port))
-        listener.listen()
-    except OSError as error:
-        listener.close()
-        raise port_unavailable(port, error) from None
     return listener
 
 
@@ -162,17 +142,18 @@ def spawn_server(
     """Start LiteLLM on a listener, of which the caller keeps its own copy.
 
     A caller that keeps it open can start one server after another, and the port
-    is never free in between.
+    is never free in between. On Windows the listener arrives through standard
+    input, whatever the caller chose for that.
     """
     arguments = server_arguments(config, port)
     options = {"cwd": paths.IMPORT_ROOT} | options
 
     if sys.platform == "win32":
+        options["stdin"] = subprocess.PIPE
         command = command or python_command(f"from {SERVER_MODULE} import main; main()")
         process = subprocess.Popen(
             [*command, *arguments],
             env=environment | {LISTENER_VARIABLE: STANDARD_INPUT},
-            stdin=subprocess.PIPE,
             **options,
         )
         _hand_over(listener, process)

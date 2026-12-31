@@ -161,16 +161,16 @@ def _spawn_proxy(
     config_path: Path, port: int, environment: dict[str, str]
 ) -> subprocess.Popen[bytes]:
     """Start a silent LiteLLM process in its own process group."""
-    options: dict[str, Any] = {"start_new_session": True, "stdin": subprocess.DEVNULL}
+    options: dict[str, Any] = {"start_new_session": True}
 
     if sys.platform == "win32":
-        # Standard input is how the server receives the port.
         options = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
 
     return start_server(
         config_path,
         port,
         environment,
+        stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.STDOUT,
         **options,

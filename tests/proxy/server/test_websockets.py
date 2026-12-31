@@ -20,8 +20,9 @@ from websockets.asyncio import client as websocket_client
 from websockets.exceptions import InvalidStatus
 
 from mintweir.proxy import process as proxy_process
-from mintweir.proxy.address import launch_port
+from mintweir.proxy.address import launch_port, open_listener
 from mintweir.proxy.server import websockets as foundry_websockets
+from tests.helpers import end_afterwards
 
 ROOT = Path(__file__).resolve().parents[3]
 PROXY_KEY = "sk-synthetic-local-only"
@@ -183,7 +184,6 @@ class MiddlewareTests(unittest.IsolatedAsyncioTestCase):
 class ProxyServer:
     """The real entry point, in its own process, with a synthetic upstream."""
 
-    SERVED_ROUTES = "from mintweir.proxy.server import main; main.main()"
     # Without the control in client_routes, to test the one behind it.
     EVERY_ROUTE = (
         "from mintweir.proxy.server import client_routes, main;"
@@ -222,7 +222,10 @@ class ProxyServer:
         }
         log = Path(folder, "log")
         self.log = self.test.enterContext(log.open("w+", encoding="utf-8"))
-        program = self.EVERY_ROUTE if every_route else self.SERVED_ROUTES
+        # Without a command of its own, it starts as it does for users.
+        command = (
+            proxy_process.python_command(self.EVERY_ROUTE) if every_route else None
+        )
         own = contextlib.nullcontext(held) if held else proxy_process.own_port(port)
         with own as listener:
             server = proxy_process.spawn_server(
@@ -230,16 +233,13 @@ class ProxyServer:
                 config,
                 port,
                 environment,
-                command=proxy_process.python_command(program),
+                command=command,
                 cwd=folder,
                 stdout=self.log,
                 stderr=subprocess.STDOUT,
             )
-        if server.stdin is not None:
-            self.test.addCleanup(server.stdin.close)
         self.process = server
-        self.test.addCleanup(server.wait)
-        self.test.addCleanup(server.kill)
+        end_afterwards(self.test, server)
 
         address = f"127.0.0.1:{port}"
         headers = {"Authorization": f"Bearer {PROXY_KEY}"}
@@ -294,7 +294,7 @@ class ServerTests(OriginCase):
 
     async def test_another_server_takes_over_from_one_that_was_killed(self):
         server = ProxyServer(self, self.azure.port)
-        with proxy_process.open_listener(launch_port(0)) as held:
+        with open_listener(0) as held:
             first = await server.start(held=held)
             server.process.kill()
             server.process.wait()

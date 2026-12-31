@@ -292,7 +292,7 @@ def service_stop() -> None:
 @service.command("restart")
 def service_restart() -> None:
     """Restart the proxy, for example after a sync."""
-    windows_app.reload(settings.saved_port())
+    windows_app.restart(settings.saved_port())
     print("The proxy is running.")
 
 

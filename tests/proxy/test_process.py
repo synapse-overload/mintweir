@@ -13,6 +13,7 @@ import urllib.request
 
 from mintweir.proxy import address
 from mintweir.proxy import process as proxy_process
+from tests.helpers import end_afterwards
 
 # Everything of the real server's start that concerns the port, without LiteLLM.
 SERVER = """
@@ -150,14 +151,11 @@ class ServerTests(PortCase):
             command=proxy_process.python_command(program),
             **options,
         )
-        self.addCleanup(process.wait)
-        self.addCleanup(process.kill)
-        if process.stdin is not None:
-            self.addCleanup(process.stdin.close)
+        end_afterwards(self, process)
         return process
 
     def test_a_second_server_answers_on_the_same_listener(self):
-        with proxy_process.open_listener(self.port) as listener:
+        with address.open_listener(self.port) as listener:
             first = self.spawn(listener)
             self.assertEqual(ask(self.port), b"ok")
 
@@ -169,14 +167,14 @@ class ServerTests(PortCase):
             self.assertEqual(ask(self.port), b"ok")
 
     def test_the_server_keeps_the_port_that_its_parent_gave_up(self):
-        with proxy_process.open_listener(self.port) as listener:
+        with address.open_listener(self.port) as listener:
             self.spawn(listener)
 
         self.assert_taken(self.port)
         self.assertEqual(ask(self.port), b"ok")
 
     def test_stopping_ends_the_server(self):
-        with proxy_process.open_listener(self.port) as listener:
+        with address.open_listener(self.port) as listener:
             process = self.spawn(listener)
             self.assertEqual(ask(self.port), b"ok")
 
@@ -189,7 +187,7 @@ class ServerTests(PortCase):
 
     @unittest.skipUnless(os.name == "nt", "elsewhere, signals end the server")
     def test_the_server_ends_with_its_parent(self):
-        with proxy_process.open_listener(self.port) as listener:
+        with address.open_listener(self.port) as listener:
             process = self.spawn(listener)
             self.assertEqual(ask(self.port), b"ok")
 
@@ -200,7 +198,7 @@ class ServerTests(PortCase):
 
     @unittest.skipUnless(os.name == "nt", "elsewhere, signals end the server")
     def test_a_server_that_still_loads_ends_at_once(self):
-        with proxy_process.open_listener(self.port) as listener:
+        with address.open_listener(self.port) as listener:
             process = self.spawn(listener, LOADING_SERVER, stdout=subprocess.PIPE)
             self.addCleanup(process.stdout.close)
             self.assertEqual(process.stdout.readline().strip(), b"loading")

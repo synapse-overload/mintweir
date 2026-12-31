@@ -143,5 +143,5 @@ def _own_proxy_may_use(port: int) -> bool:
         return False  # Setup is what repairs damaged settings.
 
     if windows_app.available():
-        return windows_app.holds_port()
+        return windows_app.holds_port(port)
     return service.holds_port() or not service.available()

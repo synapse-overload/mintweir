@@ -106,6 +106,7 @@ def _start_app(port: int) -> None:
     """
     if windows_app.available():
         print("\nStarting the proxy; this can take a minute...", flush=True)
+        windows_app.register()
         windows_app.restart(port)
 
 

@@ -9,7 +9,6 @@ import tempfile
 from typing import override
 import unittest
 from unittest.mock import patch
-import uuid
 
 from mintweir.proxy import windows_app, windows_install
 from mintweir.shared import paths
@@ -122,12 +121,14 @@ if sys.platform == "win32":
     import ctypes
     import winreg
 
+    from tests.helpers import scratch_registry_key
+
     class RegistryTests(unittest.TestCase):
         DIRECTORY = Path(r"C:\Programs\MintWeir\bin")
 
         @override
         def setUp(self):
-            self.key = rf"Software\MintWeirTests-{uuid.uuid4().hex}"
+            self.key = scratch_registry_key(self)
             self.enterContext(
                 patch.object(windows_install, "ENVIRONMENT_KEY", self.key)
             )
@@ -135,8 +136,6 @@ if sys.platform == "win32":
             self.announced = self.enterContext(
                 patch.object(windows_install, "_announce")
             )
-            winreg.CreateKey(winreg.HKEY_CURRENT_USER, self.key).Close()
-            self.addCleanup(winreg.DeleteKey, winreg.HKEY_CURRENT_USER, self.key)
 
         def write(self, value, kind):
             with winreg.OpenKey(

@@ -30,6 +30,7 @@ from mintweir.setup import apply as setup_apply
 from mintweir.setup.plan import check_port
 from mintweir.shared import paths, private_files, settings, system_state
 from mintweir.shared import snapshot as deployment_snapshot
+from tests.helpers import run_cli
 
 PACKAGING = Path(__file__).resolve().parents[2] / "packaging" / "systemd"
 ENDPOINT = "https://my-foundry.openai.azure.com/openai/v1"
@@ -442,14 +443,8 @@ if sys.platform != "win32":
 
 
 class CommandTests(unittest.TestCase):
-    def run_cli(self, *argv):
-        output, errors = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
-            status = cli.main(list(argv))
-        return status, output.getvalue(), errors.getvalue()
-
     def test_one_command_offers_every_subcommand(self):
-        status, output, _ = self.run_cli("--help")
+        status, output, _ = run_cli("--help")
 
         self.assertEqual(status, 0)
         account, local = cli.foundry.commands.commands, cli.proxy.commands.commands
@@ -458,7 +453,7 @@ class CommandTests(unittest.TestCase):
             self.assertRegex(output, rf"(?m)^  {name} +\w")
 
     def test_a_missing_command_shows_the_list(self):
-        status, output, errors = self.run_cli()
+        status, output, errors = run_cli()
 
         self.assertEqual((status, output), (2, ""))
         self.assertIn("setup", errors)
@@ -476,7 +471,7 @@ class CommandTests(unittest.TestCase):
         return (PACKAGING.parent / "mintweir.sh").read_text(encoding="utf-8")
 
     def test_an_unknown_command_is_refused(self):
-        status, output, errors = self.run_cli("bogus")
+        status, output, errors = run_cli("bogus")
 
         self.assertEqual((status, output), (2, ""))
         self.assertIn("bogus", errors)

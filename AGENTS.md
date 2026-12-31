@@ -51,7 +51,7 @@ one that it should not know.
 | Module | Contents |
 | --- | --- |
 | `run.py`, `launch.py`, `check.py` | the `start` and `launch` commands; `check` and `status` |
-| `process.py`, `address.py` | the server's process, its environment and its port, for `start` and `launch` |
+| `process.py`, `address.py` | the server's process, its environment and its port |
 | `credentials.py`, `config.py` | the upstream key and the clients' key; the LiteLLM configuration from the policy and the snapshot |
 | `service.py` | the systemd units of a system-wide installation: the port that systemd holds, restarts and upgrades |
 | `windows_app.py`, `control.py`, `supervisor.py` | the installed app on Windows, which does the same there: the app and its log, the pipe for `mintweir service`, restarts |

@@ -8,6 +8,7 @@ import unittest
 
 from mintweir.proxy import process as proxy_process
 from mintweir.proxy.supervisor import Supervisor
+from tests.helpers import end_afterwards
 
 LASTING = "import sys; sys.stdin.read()"
 CRASHING = "raise SystemExit(3)"
@@ -24,10 +25,7 @@ class SupervisorTests(unittest.TestCase):
         process = subprocess.Popen(
             proxy_process.python_command(self.program), stdin=subprocess.PIPE
         )
-        self.addCleanup(process.wait)
-        self.addCleanup(process.kill)
-        assert process.stdin is not None
-        self.addCleanup(process.stdin.close)
+        end_afterwards(self, process)
         self.spawned.append(process)
         return process
 
