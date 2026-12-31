@@ -28,6 +28,9 @@ _PACKAGE = Path(__file__).resolve().parents[1]
 TEMPLATE = _PACKAGE / "data" / "main.json"
 MODELS = _PACKAGE / "data" / "foundry-models.json"
 POLICY = _PACKAGE / "data" / "litellm.policy.yaml"
+# The systemd units of a user's own setup on Linux; see proxy/service.py.
+USER_SERVICE = _PACKAGE / "data" / "user.service"
+USER_SOCKET = _PACKAGE / "data" / "user.socket"
 
 # The proxy process runs here. LiteLLM puts both the working directory and the
 # directory two levels above it on sys.path, so a directory that the user

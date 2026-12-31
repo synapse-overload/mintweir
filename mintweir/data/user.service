@@ -1,0 +1,43 @@
+# Written by "mintweir setup", which replaces it. To change it, use
+# "systemctl --user edit mintweir".
+[Unit]
+Description=MintWeir
+Documentation=https://github.com/synapse-overload/mintweir
+# Nothing to serve before "mintweir setup", or without the packages.
+ConditionPathExists=@STATE@/.secrets/foundry.json
+ConditionPathExists=/usr/bin/mintweir
+# systemd holds the port and hands it over; see mintweir.socket.
+Requires=mintweir.socket
+After=mintweir.socket
+# Too many failed starts would make systemd give up the port as well.
+StartLimitIntervalSec=0
+
+[Service]
+# As in the service of a shared setup; see packaging/systemd. What is missing here
+# needs rights that the systemd of a user does not have.
+Type=notify
+NotifyAccess=main
+TimeoutStartSec=5min
+TimeoutStopSec=20
+KillMode=mixed
+Restart=on-failure
+RestartSec=10
+
+ExecStart=/usr/bin/mintweir start
+Environment="MINTWEIR_STATE_DIR=@QUOTED_STATE@"
+Environment=MINTWEIR_RUNTIME_DIR=%t/mintweir
+# It serves what setup saved, whatever else the session has set.
+UnsetEnvironment=AZURE_OPENAI_BASE_URL AZURE_OPENAI_API_KEY
+RuntimeDirectory=mintweir
+RuntimeDirectoryMode=0700
+UMask=0077
+
+NoNewPrivileges=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=default.target
+Also=mintweir.socket

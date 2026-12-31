@@ -19,6 +19,7 @@ import unittest
 from unittest import mock
 
 from mintweir import cli
+from mintweir.cli import proxy as proxy_cli
 from mintweir.foundry.azure import FoundryError
 from mintweir.proxy import address
 from mintweir.proxy import check as proxy_check
@@ -154,15 +155,20 @@ class UserTests(NoAccountsTestCase):
 class FakeSystemd:
     """Answers systemctl for the two units, and records what changes them."""
 
-    def __init__(self, *, active=(), enabled=()):
+    def __init__(self, *, active=(), enabled=(), user=False):
+        self.user = user
         self.active = set(active)
         self.enabled = set(enabled)
         self.failing: set[tuple[str, ...]] = set()
         self.actions: list[tuple[str, ...]] = []
 
     def __call__(self, command, **_):
-        program, action, *units = command
+        program, *options = command
         assert program == "systemctl"
+        if self.user:
+            assert options.pop(0) == "--user"
+            assert _["env"]["XDG_RUNTIME_DIR"]
+        action, *units = options
         if action in ("is-active", "is-enabled"):
             known = self.active if action == "is-active" else self.enabled
             return SimpleNamespace(returncode=0 if units[-1] in known else 3)
@@ -266,11 +272,11 @@ class ServiceTests(ServiceTestCase):
 
         for _ in range(2):
             with self.assertRaisesRegex(OSError, "Another program may be using"):
-                system_service.restart(4000)
+                system_service.enable(4000)
         self.assertNotIn(("restart", self.SERVICE), self.systemd.actions)
 
         self.systemd.failing.clear()
-        self.assertTrue(system_service.restart(4000))
+        self.assertTrue(system_service.enable(4000))
 
     def test_a_container_without_systemd_starts_it_in_the_foreground(self):
         with self.no_systemd():
@@ -281,7 +287,7 @@ class ServiceTests(ServiceTestCase):
 
     def test_a_private_setup_leaves_the_service_alone(self):
         with mock.patch.object(paths, "state_root", return_value=self.state.parent):
-            self.assertFalse(system_service.restart(4000))
+            self.assertFalse(system_service.enable(4000))
 
         self.assertEqual(self.systemd.actions, [])
 
@@ -289,7 +295,7 @@ class ServiceTests(ServiceTestCase):
         self.systemd.failing.add(("restart", self.SERVICE))
 
         with self.assertRaisesRegex(OSError, "journalctl -u mintweir.service"):
-            system_service.restart(4000)
+            system_service.enable(4000)
 
     def test_setup_accepts_a_busy_port_only_from_its_own_service(self):
         with socket.create_server(("127.0.0.1", 0)) as other:
@@ -306,6 +312,199 @@ class ServiceTests(ServiceTestCase):
             settings.save(port=port - 1)
             with self.assertRaisesRegex(FoundryError, "not available"):
                 check_port(port)
+
+
+@unittest.skipIf(sys.platform == "win32", "the systemd of a user")
+class OwnServiceTests(unittest.TestCase):
+    """A setup of a user's own, run by their own systemd."""
+
+    SERVICE, SOCKET = system_state.SERVICE, system_service.SOCKET
+
+    @override
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.home, self.runtime = root / "home 100%", root / "runtime"
+        (self.runtime / "systemd").mkdir(parents=True)
+        (self.runtime / "systemd" / "private").touch()
+        self.enterContext(mock.patch.dict(os.environ))
+        for name in (paths.STATE_VARIABLE, "XDG_STATE_HOME", "XDG_CONFIG_HOME"):
+            os.environ.pop(name, None)
+        os.environ["XDG_RUNTIME_DIR"] = str(self.runtime)
+
+        self.enterContext(mock.patch.object(Path, "home", return_value=self.home))
+        packages = root / "packages"
+        self.enterContext(
+            mock.patch.multiple(
+                paths,
+                PACKAGES=packages,
+                IMPORT_ROOT=packages / "site-packages",
+                SHARED_STATE=root / "shared",
+            )
+        )
+        # The default of state_root was read when it was defined.
+        state_root = paths.state_root
+        self.enterContext(
+            mock.patch.object(
+                paths, "state_root", lambda: state_root(packages / "site-packages")
+            )
+        )
+        self.enterContext(mock.patch.object(system_state, "STATE", root / "shared"))
+        self.enterContext(mock.patch.object(os, "geteuid", return_value=1000))
+        self.systemd = FakeSystemd(user=True)
+        self.enterContext(mock.patch.object(subprocess, "run", self.systemd))
+        self.units = self.home / ".config" / "systemd" / "user"
+
+    def unit(self, name):
+        unit = configparser.RawConfigParser(strict=False)
+        unit.optionxform = str  # type: ignore[assignment, method-assign]
+        unit.read_string((self.units / name).read_text(encoding="utf-8"))
+        return unit
+
+    def test_setup_starts_it_before_the_firewall_and_without_root(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            setup_apply._start_own_proxy(4000)
+            setup_apply.report(4000)
+
+        self.assertEqual(
+            self.systemd.actions,
+            [
+                ("daemon-reload",),
+                ("start", self.SOCKET),
+                ("enable", self.SERVICE),
+                ("restart", self.SERVICE),
+            ],
+        )
+        self.assertIn("whenever you sign in", output.getvalue())
+        self.assertNotIn("mintweir-users", output.getvalue())
+
+    def test_the_units_name_the_port_and_the_state(self):
+        system_service.enable(4000)
+
+        state = f"{self.home}/.local/state/mintweir".replace("%", "%%")
+        service = self.unit(self.SERVICE)
+        self.assertIn(
+            f'Environment="{paths.STATE_VARIABLE}={state}"',
+            (self.units / self.SERVICE).read_text(encoding="utf-8"),
+        )
+        self.assertEqual(service["Service"]["ExecStart"], "/usr/bin/mintweir start")
+        self.assertEqual(
+            self.unit(self.SOCKET)["Socket"]["ListenStream"], "127.0.0.1:4000"
+        )
+        for name in (self.SERVICE, self.SOCKET):
+            text = (self.units / name).read_text(encoding="utf-8")
+            self.assertIn(f"ConditionPathExists={state}/.secrets/foundry.json", text)
+            self.assertNotIn("@", text.replace("systemd.unit(5)", ""))
+
+    def test_repeating_setup_never_lets_go_of_the_port(self):
+        system_service.enable(4000)
+        self.systemd.actions.clear()
+        system_service.enable(4000)
+
+        self.assertEqual(
+            self.systemd.actions, [("enable", self.SERVICE), ("restart", self.SERVICE)]
+        )
+
+    def test_another_port_replaces_the_first(self):
+        system_service.enable(4000)
+        self.systemd.actions.clear()
+        system_service.enable(4001)
+
+        self.assertEqual(
+            self.systemd.actions[:4],
+            [
+                ("stop", self.SERVICE),
+                ("stop", self.SOCKET),
+                ("daemon-reload",),
+                ("start", self.SOCKET),
+            ],
+        )
+
+    def test_an_unreachable_systemd_is_never_called(self):
+        (self.runtime / "systemd" / "private").unlink()
+
+        self.assertFalse(system_service.available())
+        self.assertFalse(system_service.enable(4000))
+        self.assertFalse(system_service.holds_port())
+        self.assertEqual(self.systemd.actions, [])
+        self.assertFalse(self.units.exists())
+
+    def test_a_state_directory_that_somebody_chose_has_no_service(self):
+        paths.use(self.home / "elsewhere")
+        self.assertFalse(system_service.available())
+
+    def test_the_commands(self):
+        settings.save(port=4000)
+        self.assertEqual(run_cli("service", "start")[0], 1)
+        (paths.secrets()).mkdir(exist_ok=True)
+        (paths.secrets() / "foundry.json").touch()
+        self.enterContext(mock.patch.object(proxy_cli, "background", system_service))
+
+        system_service.enable(4000)
+        self.systemd.actions.clear()
+        status, output, _ = run_cli("service", "status")
+        self.assertEqual(status, 0)
+        for text in ("running", "4000", "your own", "journalctl --user"):
+            self.assertIn(text, output)
+
+        self.assertEqual(run_cli("service", "stop")[0], 0)
+        self.assertEqual(self.systemd.actions, [("stop", self.SOCKET, self.SERVICE)])
+        status, output, _ = run_cli("service", "status")
+        self.assertEqual(status, 1)
+        self.assertIn("stopped", output)
+
+        self.assertEqual(run_cli("service", "start")[0], 0)
+        self.assertEqual(run_cli("service", "restart")[0], 0)
+        self.assertEqual(self.systemd.active, {self.SERVICE, self.SOCKET})
+
+    def test_the_units_agree_with_those_of_a_shared_setup(self):
+        system_service.enable(settings.DEFAULT_PORT)
+        for name in (self.SERVICE, self.SOCKET):
+            packaged = configparser.RawConfigParser(strict=False)
+            packaged.optionxform = str  # type: ignore[assignment, method-assign]
+            packaged.read_string((PACKAGING / name).read_text(encoding="utf-8"))
+            own = self.unit(name)
+            for section, key in (
+                ("Service", "Type"),
+                ("Service", "ExecStart"),
+                ("Service", "Restart"),
+                ("Service", "RestartSec"),
+                ("Service", "TimeoutStartSec"),
+                ("Service", "KillMode"),
+                ("Unit", "Requires"),
+                ("Unit", "StartLimitIntervalSec"),
+                ("Socket", "ListenStream"),
+            ):
+                if packaged.has_option(section, key):
+                    self.assertEqual(own[section][key], packaged[section][key], key)
+
+
+class SharedCommandTests(ServiceTestCase):
+    @override
+    def setUp(self):
+        super().setUp()
+        self.enterContext(mock.patch.object(proxy_cli, "background", system_service))
+        settings.save(port=4000)
+
+    @unittest.skipIf(sys.platform == "win32", "POSIX accounts")
+    def test_only_root_changes_the_shared_service_and_everyone_sees_it(self):
+        self.systemd.active = {self.SERVICE, self.SOCKET}
+        with mock.patch.object(os, "geteuid", return_value=1000):
+            for name in ("start", "stop", "restart"):
+                status, _, errors = run_cli("service", name)
+                self.assertEqual(status, 1)
+                self.assertIn("sudo", errors)
+            status, output, _ = run_cli("service", "status")
+
+        self.assertEqual(self.systemd.actions, [])
+        self.assertEqual(status, 0)
+        self.assertIn("shared by this machine", output)
+
+    def test_without_systemd_the_commands_say_what_to_use(self):
+        with self.no_systemd():
+            status, _, errors = run_cli("service", "status")
+        self.assertEqual(status, 1)
+        self.assertIn("mintweir start", errors)
 
 
 class UpgradeTests(ServiceTestCase):

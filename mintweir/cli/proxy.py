@@ -25,7 +25,7 @@ from mintweir.cli.options import (
 from mintweir.proxy import check as proxy_check
 from mintweir.proxy import launch as proxy_launch
 from mintweir.proxy import run as proxy_run
-from mintweir.proxy import windows_app
+from mintweir.proxy import service, windows_app
 from mintweir.proxy.clients import configure as clients
 from mintweir.proxy.telemetry import replay as telemetry_replay
 from mintweir.proxy.telemetry import report as telemetry_report
@@ -261,51 +261,56 @@ def status(options: proxy_check.StatusOptions) -> None:
     proxy_check.status(options)
 
 
-class AppCommand(ProxyCommand):
-    """A command that only the installed app has."""
+# What runs the proxy in the background: an app on Windows, systemd elsewhere.
+background = windows_app if windows_app.WINDOWS else service
+
+
+class BackgroundCommand(ProxyCommand):
+    """A command for a proxy that runs in the background."""
 
     @override
     def invoke(self, ctx: click.Context) -> Any:
         try:
-            windows_app.check_available()
+            background.check_available()
         except ValueError as error:
             raise click.ClickException(str(error)) from None
         return super().invoke(ctx)
 
 
-class AppGroup(ProxyGroup):
-    command_class: type[click.Command] | None = AppCommand
+class BackgroundGroup(ProxyGroup):
+    command_class: type[click.Command] | None = BackgroundCommand
 
 
-@commands.group("service", cls=AppGroup)
-def service() -> None:
-    """Control the installed app on Windows."""
+@commands.group("service", cls=BackgroundGroup)
+def service_commands() -> None:
+    """Control the proxy that runs in the background."""
 
 
-@service.command("start")
+@service_commands.command("start")
 def service_start() -> None:
     """Start the proxy and wait until it answers."""
-    windows_app.start()
+    background.start()
     print("The proxy is running.")
 
 
-@service.command("stop")
+@service_commands.command("stop")
 def service_stop() -> None:
     """Stop the proxy until the next sign-in or start."""
-    print("Stopped." if windows_app.stop() else "The proxy was not running.")
+    print("Stopped." if background.stop() else "The proxy was not running.")
 
 
-@service.command("restart")
+@service_commands.command("restart")
 def service_restart() -> None:
     """Restart the proxy, for example after a sync."""
-    windows_app.restart(settings.saved_port())
+    background.restart(settings.saved_port())
     print("The proxy is running.")
 
 
-@service.command("status")
+@service_commands.command("status")
 def service_status() -> int:
     """Show whether the proxy runs, and where its log is."""
-    return windows_app.show_status()
+    status: int = background.show_status()
+    return status
 
 
 class LaunchCommand(ProxyCommand):

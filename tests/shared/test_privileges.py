@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-from typing import override
+from typing import Any, override
 import unittest
 from unittest.mock import patch
 
@@ -67,14 +67,17 @@ def show():
 
 """
 
+    ids: dict[str, Any]
+
     @override
     def setUp(self):
-        import pwd
+        if sys.platform != "win32":
+            import pwd
 
-        try:
-            self.ids = {name: pwd.getpwnam(name) for name in ACCOUNTS}
-        except KeyError:
-            self.skipTest("the accounts of the packages do not exist")
+            try:
+                self.ids = {name: pwd.getpwnam(name) for name in ACCOUNTS}
+            except KeyError:
+                self.skipTest("the accounts of the packages do not exist")
 
     def run_program(self, code):
         done = subprocess.run(

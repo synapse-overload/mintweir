@@ -26,7 +26,7 @@ def apply(plan: Plan) -> None:
         AccountSelection(target.subscription, target.resource_group, target.name)
     )
     _save_local(plan.port)
-    _start_app(plan.port)
+    _start_own_proxy(plan.port)
 
     if plan.update_firewall:
         try:
@@ -57,7 +57,7 @@ def apply_offline(plan: OfflinePlan) -> None:
         atomic_write(snapshot_path(paths.state_root(), endpoint), plan.snapshot)
         keys.publish_credentials(None, endpoint, plan.key)
     _save_local(plan.port)
-    _start_app(plan.port)
+    _start_own_proxy(plan.port)
 
 
 def _save_local(port: int) -> None:
@@ -68,20 +68,33 @@ def _save_local(port: int) -> None:
         raise FoundryError(str(error)) from None
 
 
-def _start_app(port: int) -> None:
-    """Start the installed app on Windows; elsewhere there is none.
+def _runs_for_this_user() -> bool:
+    """Whether the proxy runs in the background for the user who set it up."""
+    own_service = service.available() and not system_state.in_use()
+    return own_service or windows_app.available()
 
-    Before the firewall, whose failure must leave everything else configured.
+
+def _start_own_proxy(port: int) -> None:
+    """Start the background proxy of this user.
+
+    Before the firewall, whose failure must leave everything else configured. A
+    shared one is started later, by root.
     """
+    if not _runs_for_this_user():
+        return
+
+    print("\nStarting the proxy; this can take a minute...", flush=True)
     if windows_app.available():
-        print("\nStarting the proxy; this can take a minute...", flush=True)
         windows_app.register()
         windows_app.restart(port)
+    else:
+        service.enable(port)
 
 
 def report(port: int) -> None:
+    """Start a shared proxy, and say what comes next."""
     program = "mintweir"
-    if windows_app.available():
+    if _runs_for_this_user():
         print(
             f"Setup is complete. The proxy listens on {base_url(port)}, and starts "
             "whenever you sign in.\n"
@@ -91,7 +104,7 @@ def report(port: int) -> None:
 
     if system_state.in_use():
         print("\nStarting the service; this can take a minute...", flush=True)
-        started = service.restart(port)
+        started = service.enable(port)
         print(
             f"Setup is complete. The proxy {'listens' if started else 'will listen'} "
             f"on {base_url(port)}."

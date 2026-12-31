@@ -24,6 +24,7 @@ from mintweir.foundry import azure, login
 from mintweir.foundry import firewall as foundry_firewall
 from mintweir.foundry.account import AccountSelection, Target
 from mintweir.foundry.azure import FoundryError
+from mintweir.proxy.address import launch_port
 from mintweir.setup.plan import Plan, SetupOptions, check_port, port_value
 from mintweir.shared import settings
 
@@ -211,6 +212,8 @@ class _PortValidator(Validator):
 def _port() -> int:
     try:
         default = settings.saved_port()
+        if not settings.has_port():
+            default = _free_port(default)
     except ValueError:
         default = settings.DEFAULT_PORT
 
@@ -225,6 +228,16 @@ def _port() -> int:
     if answer is None:
         raise Cancelled
     return port_value(answer.strip())
+
+
+def _free_port(first: int) -> int:
+    """Return the first free port from here on: others may have a proxy, too."""
+    for port in range(first, first + 20):
+        try:
+            return launch_port(port)
+        except ValueError:
+            continue
+    return first
 
 
 def _firewall(options: SetupOptions, target: Target) -> bool:

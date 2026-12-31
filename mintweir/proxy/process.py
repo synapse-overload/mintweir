@@ -114,7 +114,7 @@ def _systemd_listener(port: int) -> socket.socket | None:
         listener.close()
         raise ValueError(
             f"systemd listens on {address}, but the proxy is configured for port "
-            f"{port}. Run 'sudo mintweir setup' again."
+            f"{port}. Run 'mintweir setup' again, with sudo if you did before."
         )
     return listener
 
