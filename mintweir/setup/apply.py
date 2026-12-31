@@ -1,8 +1,5 @@
 """Carries out a plan. Everything here can be repeated."""
 
-from pathlib import Path
-import sys
-
 from mintweir.foundry import firewall as foundry_firewall
 from mintweir.foundry import keys, sync
 from mintweir.foundry.account import AccountSelection
@@ -13,9 +10,11 @@ from mintweir.setup.plan import OfflinePlan, Plan
 from mintweir.shared import paths, settings, system_state
 from mintweir.shared.private_files import atomic_write
 from mintweir.shared.snapshot import check_snapshot_text, snapshot_path
-from mintweir.shared.upstream_credentials import responses_endpoint, valid_key
+from mintweir.shared.upstream_credentials import responses_endpoint
 
-MAX_KEY_LENGTH = 1024
+
+class FirewallNotChanged(FoundryError):
+    """The proxy is configured, but Azure may not admit this machine yet."""
 
 
 def apply(plan: Plan) -> None:
@@ -31,7 +30,7 @@ def apply(plan: Plan) -> None:
         AccountSelection(target.subscription, target.resource_group, target.name)
     )
     _save_local(plan.port)
-    _start_app(plan.port)
+    _start_own_proxy(plan.port)
 
     if plan.update_firewall:
         try:
@@ -42,53 +41,27 @@ def apply(plan: Plan) -> None:
                 keep_existing=plan.old_ip is None,
             )
         except (FoundryError, OSError) as error:
-            raise FoundryError(
+            raise FirewallNotChanged(
                 "Everything except the Azure firewall is configured. Fix this "
                 "problem, then run 'mintweir firewall --keep-existing': "
                 f"{error}"
             ) from None
         print(f"The Azure firewall admits this machine's address, {address}.")
 
-    _report(plan.port)
-
 
 def apply_offline(plan: OfflinePlan) -> None:
     """Configure the proxy from files, without contacting Azure."""
     try:
         endpoint = responses_endpoint(plan.endpoint)
-        text = plan.snapshot.read_text(encoding="utf-8")
-        check_snapshot_text(text, endpoint)
-    except (OSError, ValueError) as error:
+        check_snapshot_text(plan.snapshot, endpoint)
+    except ValueError as error:
         raise FoundryError(f"Cannot use the endpoint or snapshot: {error}") from None
 
-    key = read_key(plan.key_file)
-
     with keys.credential_update():
-        atomic_write(snapshot_path(paths.state_root(), endpoint), text)
-        keys.publish_credentials(None, endpoint, key)
+        atomic_write(snapshot_path(paths.state_root(), endpoint), plan.snapshot)
+        keys.publish_credentials(None, endpoint, plan.key)
     _save_local(plan.port)
-    _start_app(plan.port)
-    _report(plan.port)
-
-
-def read_key(source: str) -> str:
-    """Read the Azure key from a file, or from standard input for "-".
-
-    It is never a flag, because every user of the machine can list those.
-    """
-    try:
-        if source == "-":
-            text = sys.stdin.read(MAX_KEY_LENGTH)
-        else:
-            with Path(source).open(encoding="utf-8") as stream:
-                text = stream.read(MAX_KEY_LENGTH)
-    except OSError, ValueError:
-        raise FoundryError("Cannot read the key file.") from None
-
-    key = text.strip()
-    if not valid_key(key):
-        raise FoundryError("The key file must hold one key and nothing else.")
-    return key
+    _start_own_proxy(plan.port)
 
 
 def _save_local(port: int) -> None:
@@ -99,20 +72,33 @@ def _save_local(port: int) -> None:
         raise FoundryError(str(error)) from None
 
 
-def _start_app(port: int) -> None:
-    """Start the installed app on Windows; elsewhere there is none.
+def _runs_for_this_user() -> bool:
+    """Whether the proxy runs in the background for the user who set it up."""
+    own_service = service.available() and not system_state.in_use()
+    return own_service or windows_app.available()
 
-    Before the firewall, whose failure must leave everything else configured.
+
+def _start_own_proxy(port: int) -> None:
+    """Start the background proxy of this user.
+
+    Before the firewall, whose failure must leave everything else configured. A
+    shared one is started later, by root.
     """
+    if not _runs_for_this_user():
+        return
+
+    print("\nStarting the proxy; this can take a minute...", flush=True)
     if windows_app.available():
-        print("\nStarting the proxy; this can take a minute...", flush=True)
         windows_app.register()
         windows_app.restart(port)
+    else:
+        service.enable(port)
 
 
-def _report(port: int) -> None:
+def report(port: int) -> None:
+    """Start a shared proxy, and say what comes next."""
     program = "mintweir"
-    if windows_app.available():
+    if _runs_for_this_user():
         print(
             f"Setup is complete. The proxy listens on {base_url(port)}, and starts "
             "whenever you sign in.\n"
@@ -122,7 +108,7 @@ def _report(port: int) -> None:
 
     if system_state.in_use():
         print("\nStarting the service; this can take a minute...", flush=True)
-        started = service.restart(port)
+        started = service.enable(port)
         print(
             f"Setup is complete. The proxy {'listens' if started else 'will listen'} "
             f"on {base_url(port)}."

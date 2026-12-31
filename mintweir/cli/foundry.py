@@ -27,7 +27,10 @@ from mintweir.foundry.azure import FoundryError
 from mintweir.proxy.config import effective_config
 from mintweir.setup import command
 from mintweir.setup.plan import SetupOptions
-from mintweir.shared import paths, system_state
+from mintweir.shared import paths, privileges, system_state
+
+# These begin or end a setup, so for a user it is their own.
+OWN_SETUP = ("setup", "login", "logout")
 
 
 class FoundryCommand(Command):
@@ -38,6 +41,19 @@ class FoundryCommand(Command):
         if isinstance(error, PermissionError) and system_state.in_use():
             return system_state.NEEDS_ROOT
         return str(error)
+
+    @override
+    def prepare(self, ctx: click.Context) -> None:
+        """Talk to Azure as the account that owns the shared setup, not as root."""
+        if self.name in OWN_SETUP:
+            system_state.leave_shared_state()
+        else:
+            system_state.continue_own_setup()
+            # Before anything reads a file and reports a less helpful problem.
+            system_state.require_root()
+        # Setup still needs root afterwards, to start the service.
+        if self.name != "setup":
+            privileges.become(system_state.ADMINISTRATOR)
 
 
 class FoundryGroup(CommandGroup):
@@ -85,13 +101,13 @@ def main(argv: list[str] | None = None) -> int:
     help="Deployment snapshot synced on another machine (without a sign-in).",
 )
 @takes(SetupOptions)
-def setup(options: SetupOptions) -> None:
+def setup(options: SetupOptions) -> int:
     """Configure the proxy on this machine, step by step or by flags.
 
     To set up without an Azure sign-in, give --endpoint, --key-file, --snapshot
     and --port instead of the account flags.
     """
-    command.setup(options)
+    return command.setup(options)
 
 
 @commands.command("login")

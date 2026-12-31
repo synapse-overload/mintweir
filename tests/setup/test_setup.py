@@ -1,5 +1,6 @@
 """The setup command: flags, terminal screens, and what both of them configure."""
 
+import asyncio
 import contextlib
 from datetime import UTC, datetime
 import io
@@ -28,6 +29,7 @@ from mintweir.proxy import address
 from mintweir.proxy import config as proxy_config
 from mintweir.proxy import credentials as proxy_credentials
 from mintweir.proxy import run as proxy_run
+from mintweir.setup import apply as setup_apply
 from mintweir.setup import command, screens
 from mintweir.setup.plan import Plan
 from mintweir.shared import paths, settings
@@ -381,9 +383,17 @@ class ScreenTests(SetupTestCase):
         remaining = list(answers)
         run = Application.run
 
+        def give_up(application):
+            """Fail if a screen refuses its answer, such as a port just taken."""
+            late = TimeoutError("the screen still waits for an answer")
+            asyncio.get_running_loop().call_later(
+                20, lambda: application.exit(exception=late)
+            )
+
         def answer_and_run(application, *args, **options):
             self.assertTrue(remaining, "an unexpected screen appeared")
             pipe.send_text(remaining.pop(0))
+            application.pre_run_callables.append(lambda: give_up(application))
             return run(application, *args, **options)
 
         terminal = mock.Mock(isatty=lambda: True)
@@ -451,6 +461,23 @@ class ScreenTests(SetupTestCase):
                 self.assertIn("cancelled", output)
                 self.assert_nothing_saved()
 
+    def test_ctrl_c_leaves_any_screen_and_changes_nothing(self):
+        ctrl_c = "\x03"
+        for keys in (
+            [ctrl_c],
+            [PICK, ctrl_c],
+            [PICK, PICK, ctrl_c],
+            [PICK, PICK, self.type_port, ctrl_c],
+            [PICK, PICK, self.type_port, ENTER, ctrl_c],
+        ):
+            with self.subTest(keys=keys):
+                # A second key, so that a screen that ignores the first ends as well.
+                status, output = self.press([*keys[:-1], keys[-1] + ENTER + ENTER])
+
+                self.assertEqual(status, 0, output)
+                self.assertIn("cancelled", output)
+                self.assert_nothing_saved()
+
     def test_declining_the_firewall_question_still_configures_the_rest(self):
         keys = PICK, PICK, self.type_port, CANCEL, ENTER
 
@@ -495,6 +522,43 @@ class ScreenTests(SetupTestCase):
         self.assertEqual(status, 0, output)
         self.assertIn("skipping the firewall", output)
         self.assertEqual(self.azure.writes, [])
+
+
+class SharedSetupTests(SetupTestCase):
+    """What the part that is still root does after the other one."""
+
+    def set_up_as_root(self, outcome):
+        def run_as(account, action):
+            self.assertEqual(account, "mintweir-admin")
+            return action()
+
+        with (
+            mock.patch.object(command.privileges, "to_give_up", return_value=True),
+            mock.patch.object(command.privileges, "run_as", run_as),
+            mock.patch.object(command, "_configure", side_effect=outcome),
+            mock.patch.object(command.settings, "saved_port", return_value=4100),
+            mock.patch.object(command, "report") as report,
+        ):
+            status, output = self.cli("--non-interactive")
+        return status, output, report
+
+    def test_the_service_starts_after_success_only(self):
+        status, _, report = self.set_up_as_root([True])
+        self.assertEqual(status, 0)
+        report.assert_called_once_with(4100)
+
+        for outcome, expected in ([False], 0), (FoundryError("no"), 1):
+            status, _, report = self.set_up_as_root(outcome)
+            self.assertEqual(status, expected)
+            report.assert_not_called()
+
+    def test_a_firewall_that_cannot_be_changed_does_not_stop_the_service(self):
+        failure = setup_apply.FirewallNotChanged("Everything except the Azure firewall")
+        status, output, report = self.set_up_as_root(failure)
+
+        self.assertEqual(status, 1)
+        self.assertIn("Everything except the Azure firewall", output)
+        report.assert_called_once_with(4100)
 
 
 class LookTests(unittest.TestCase):

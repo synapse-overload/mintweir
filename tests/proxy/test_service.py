@@ -14,11 +14,12 @@ import sys
 import tempfile
 import time
 from types import SimpleNamespace
-from typing import override
+from typing import ClassVar, override
 import unittest
 from unittest import mock
 
 from mintweir import cli
+from mintweir.cli import proxy as proxy_cli
 from mintweir.foundry.azure import FoundryError
 from mintweir.proxy import address
 from mintweir.proxy import check as proxy_check
@@ -28,7 +29,13 @@ from mintweir.proxy import run as proxy_run
 from mintweir.proxy import service as system_service
 from mintweir.setup import apply as setup_apply
 from mintweir.setup.plan import check_port
-from mintweir.shared import paths, private_files, settings, system_state
+from mintweir.shared import (
+    paths,
+    private_files,
+    privileges,
+    settings,
+    system_state,
+)
 from mintweir.shared import snapshot as deployment_snapshot
 from tests.helpers import run_cli
 
@@ -51,8 +58,8 @@ class SystemStateTestCase(unittest.TestCase):
 
 @unittest.skipIf(sys.platform == "win32", "POSIX permissions")
 class SharingTests(SystemStateTestCase):
-    def write_as_root(self, *names):
-        """Write files as root would, recording who gets each one."""
+    def write(self, *names):
+        """Write files as mintweir-admin does, recording who gets each one."""
         groups = {
             system_state.SERVICE_GROUP: SimpleNamespace(gr_gid=71),
             system_state.CLIENT_GROUP: SimpleNamespace(gr_gid=72),
@@ -61,7 +68,6 @@ class SharingTests(SystemStateTestCase):
 
         for name in names:
             with (
-                mock.patch.object(os, "geteuid", return_value=0),
                 mock.patch.object(os, "chown") as chown,
                 mock.patch("grp.getgrnam", side_effect=groups.__getitem__),
             ):
@@ -73,7 +79,9 @@ class SharingTests(SystemStateTestCase):
 
     def test_each_file_is_readable_only_by_those_who_need_it(self):
         snapshot = ".local/foundry-deployments/account.json"
-        service, clients, nobody = (0o640, (0, 71)), (0o640, (0, 72)), (0o600, None)
+        # The owner stays the same, which only root could change.
+        service, clients = (0o640, (-1, 71)), (0o640, (-1, 72))
+        nobody = (0o600, None)
 
         expected = {
             ".secrets/foundry.json": service,
@@ -84,18 +92,25 @@ class SharingTests(SystemStateTestCase):
             ".secrets/foundry.lock": nobody,
             ".local/anything-else.json": nobody,
         }
-        self.assertEqual(self.write_as_root(*expected), expected)
+        self.assertEqual(self.write(*expected), expected)
 
     def test_a_private_setup_shares_nothing(self):
         with mock.patch.object(os, "chown") as chown:
-            private_files.atomic_write(self.state / ".secrets" / "proxy.key", "x")
-            with mock.patch.object(os, "geteuid", return_value=0):
-                private_files.atomic_write(self.state.parent / "proxy.key", "x")
+            private_files.atomic_write(self.state.parent / "proxy.key", "x")
 
         chown.assert_not_called()
 
 
-class UserTests(SystemStateTestCase):
+class NoAccountsTestCase(SystemStateTestCase):
+    """The shared state on a machine without the accounts of the packages."""
+
+    @override
+    def setUp(self):
+        super().setUp()
+        self.enterContext(mock.patch.object(system_state, "share"))
+
+
+class UserTests(NoAccountsTestCase):
     """A member of the client group, who may not read the Azure key."""
 
     def test_the_catalog_comes_from_the_shared_settings(self):
@@ -127,8 +142,27 @@ class UserTests(SystemStateTestCase):
 
     @unittest.skipIf(sys.platform == "win32", "POSIX accounts")
     def test_setup_needs_root_before_it_asks_anything(self):
+        """Only with the shared state named; otherwise a user gets their own."""
+        with (
+            mock.patch.object(os, "geteuid", return_value=1000),
+            mock.patch.dict(os.environ, {paths.STATE_VARIABLE: str(self.state)}),
+        ):
+            errors = self.errors("setup")
+        self.assertIn("sudo", errors)
+        self.assertIn("'mintweir setup'", errors)
+
+    @unittest.skipIf(sys.platform == "win32", "POSIX accounts")
+    def test_every_account_command_says_who_may_use_it(self):
+        others = set(cli.foundry.commands.commands) - {"setup", "login", "logout"}
+        arguments = {"rotate-key": ["--slot", "key1", "--yes"]}
+
         with mock.patch.object(os, "geteuid", return_value=1000):
-            self.assertIn("run it with sudo", self.errors("setup"))
+            for name in sorted(others):
+                with self.subTest(name):
+                    errors = self.errors(name, *arguments.get(name, []))
+                    self.assertIn("sudo", errors)
+                    self.assertIn("'mintweir setup'", errors)
+        self.assertFalse(self.state.exists())
 
     def errors(self, *argv):
         output = io.StringIO()
@@ -137,18 +171,115 @@ class UserTests(SystemStateTestCase):
         return output.getvalue()
 
 
+@unittest.skipIf(sys.platform == "win32", "POSIX accounts")
+class AccountTests(NoAccountsTestCase):
+    """As whom each command runs when root works on the shared setup."""
+
+    ADMIN, SERVICE = system_state.ADMINISTRATOR, system_state.SERVICE_GROUP
+    ROOT = "root"
+    REFUSED = "refused"
+
+    # A new command has to be added here, with a decision.
+    ACCOUNTS: ClassVar[dict[str, str]] = {
+        # It gives the rights up itself, except for starting the service.
+        "setup": ROOT,
+        **dict.fromkeys(
+            (
+                *("login", "logout", "deploy", "models", "target", "credentials"),
+                *("rotate-key", "quotas", "firewall", "sync-deployments"),
+                "render-config",
+            ),
+            ADMIN,
+        ),
+        **dict.fromkeys(
+            ("start", "check", "status", "stats", "watch", "report", "replay"), SERVICE
+        ),
+        # These change root's own clients, and systemd.
+        "configure": ROOT,
+        "service": ROOT,
+        "launch": REFUSED,
+    }
+
+    def account(self, name, *arguments):
+        """Run a command as root up to its own code; returns whose rights it had."""
+        accounts = [self.ROOT]
+        group = cli.foundry if name in cli.foundry.commands.commands else cli.proxy
+        command = group.commands.commands[name]
+        with (
+            mock.patch.object(privileges, "to_give_up", return_value=True),
+            mock.patch.object(os, "geteuid", return_value=0),
+            mock.patch.object(privileges, "become", side_effect=accounts.append),
+            mock.patch.object(command, "callback", return_value=0) as called,
+            contextlib.redirect_stderr(io.StringIO()) as errors,
+        ):
+            status = cli.main([name, *arguments])
+        if not called.called:
+            self.assertEqual(status, 1)
+            return self.REFUSED, errors.getvalue()
+        return accounts[-1], called.call_args.kwargs
+
+    def test_every_command_runs_as_the_account_it_needs(self):
+        self.assertEqual(self.ACCOUNTS.keys(), cli.commands.commands.keys())
+        required = {"rotate-key": ["--slot", "key1", "--yes"]}
+        for name, expected in self.ACCOUNTS.items():
+            if name == "service":
+                continue  # A group; its commands are tested with the service.
+            with self.subTest(name):
+                account, _ = self.account(name, *required.get(name, []))
+                self.assertEqual(account, expected)
+
+    def test_a_file_that_the_caller_names_is_used_with_the_callers_rights(self):
+        for name, flag in (
+            ("report", "--output"),
+            ("stats", "--directory"),
+            ("check", "--credentials"),
+            ("status", "--existing-proxy-key"),
+        ):
+            with self.subTest(name):
+                self.assertEqual(self.account(name, flag, "file")[0], self.ROOT)
+
+    def test_the_proxy_never_runs_as_root_and_keeps_the_place_of_its_files(self):
+        account, flags = self.account("start", "--credentials", "file")
+        self.assertEqual(account, self.SERVICE)
+        self.assertEqual(flags["credentials"], Path.cwd() / "file")
+
+    def test_launch_names_the_alternatives(self):
+        _, errors = self.account("launch")
+        self.assertIn("mintweir configure", errors)
+        self.assertIn("without sudo", errors)
+
+    def test_a_named_file_that_the_account_may_not_read_is_named(self):
+        refused = PermissionError(13, "Permission denied", "/root/credentials.json")
+        with (
+            mock.patch.object(proxy_run, "start", side_effect=refused),
+            contextlib.redirect_stderr(io.StringIO()) as errors,
+        ):
+            self.assertEqual(cli.main(["start"]), 1)
+        self.assertIn("/root/credentials.json", errors.getvalue())
+        self.assertIn("account mintweir", errors.getvalue())
+        self.assertNotIn("systemctl", errors.getvalue())
+
+
 class FakeSystemd:
     """Answers systemctl for the two units, and records what changes them."""
 
-    def __init__(self, *, active=(), enabled=()):
+    def __init__(self, *, active=(), enabled=(), user=False):
+        self.user = user
+        self.unit_paths: list[str] = []
         self.active = set(active)
         self.enabled = set(enabled)
         self.failing: set[tuple[str, ...]] = set()
         self.actions: list[tuple[str, ...]] = []
 
     def __call__(self, command, **_):
-        program, action, *units = command
+        program, *options = command
         assert program == "systemctl"
+        if self.user:
+            assert options.pop(0) == "--user"
+            assert _["env"]["XDG_RUNTIME_DIR"]
+        action, *units = options
+        if action == "show":
+            return SimpleNamespace(returncode=0, stdout=" ".join(self.unit_paths))
         if action in ("is-active", "is-enabled"):
             known = self.active if action == "is-active" else self.enabled
             return SimpleNamespace(returncode=0 if units[-1] in known else 3)
@@ -166,7 +297,7 @@ class FakeSystemd:
         return SimpleNamespace(returncode=0)
 
 
-class ServiceTestCase(SystemStateTestCase):
+class ServiceTestCase(NoAccountsTestCase):
     SERVICE, SOCKET = system_state.SERVICE, system_service.SOCKET
 
     @override
@@ -202,7 +333,7 @@ class ServiceTests(ServiceTestCase):
     def report(self, port=4000):
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
-            setup_apply._report(port)
+            setup_apply.report(port)
         return output.getvalue()
 
     def test_setup_has_systemd_hold_the_port_before_the_service_starts(self):
@@ -252,11 +383,11 @@ class ServiceTests(ServiceTestCase):
 
         for _ in range(2):
             with self.assertRaisesRegex(OSError, "Another program may be using"):
-                system_service.restart(4000)
+                system_service.enable(4000)
         self.assertNotIn(("restart", self.SERVICE), self.systemd.actions)
 
         self.systemd.failing.clear()
-        self.assertTrue(system_service.restart(4000))
+        self.assertTrue(system_service.enable(4000))
 
     def test_a_container_without_systemd_starts_it_in_the_foreground(self):
         with self.no_systemd():
@@ -267,7 +398,7 @@ class ServiceTests(ServiceTestCase):
 
     def test_a_private_setup_leaves_the_service_alone(self):
         with mock.patch.object(paths, "state_root", return_value=self.state.parent):
-            self.assertFalse(system_service.restart(4000))
+            self.assertFalse(system_service.enable(4000))
 
         self.assertEqual(self.systemd.actions, [])
 
@@ -275,7 +406,7 @@ class ServiceTests(ServiceTestCase):
         self.systemd.failing.add(("restart", self.SERVICE))
 
         with self.assertRaisesRegex(OSError, "journalctl -u mintweir.service"):
-            system_service.restart(4000)
+            system_service.enable(4000)
 
     def test_setup_accepts_a_busy_port_only_from_its_own_service(self):
         with socket.create_server(("127.0.0.1", 0)) as other:
@@ -292,6 +423,235 @@ class ServiceTests(ServiceTestCase):
             settings.save(port=port - 1)
             with self.assertRaisesRegex(FoundryError, "not available"):
                 check_port(port)
+
+
+@unittest.skipIf(sys.platform == "win32", "the systemd of a user")
+class OwnServiceTests(unittest.TestCase):
+    """A setup of a user's own, run by their own systemd."""
+
+    SERVICE, SOCKET = system_state.SERVICE, system_service.SOCKET
+
+    @override
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.home, self.runtime = root / "home 100%", root / "runtime"
+        (self.runtime / "systemd").mkdir(parents=True)
+        (self.runtime / "systemd" / "private").touch()
+        self.enterContext(mock.patch.dict(os.environ))
+        for name in (paths.STATE_VARIABLE, "XDG_STATE_HOME", "XDG_CONFIG_HOME"):
+            os.environ.pop(name, None)
+        os.environ["XDG_RUNTIME_DIR"] = str(self.runtime)
+
+        self.enterContext(mock.patch.object(Path, "home", return_value=self.home))
+        packages = root / "packages"
+        self.enterContext(
+            mock.patch.multiple(
+                paths,
+                PACKAGES=packages,
+                IMPORT_ROOT=packages / "site-packages",
+                SHARED_STATE=root / "shared",
+            )
+        )
+        # The default of state_root was read when it was defined.
+        state_root = paths.state_root
+        self.enterContext(
+            mock.patch.object(
+                paths, "state_root", lambda: state_root(packages / "site-packages")
+            )
+        )
+        self.enterContext(mock.patch.object(system_state, "STATE", root / "shared"))
+        self.enterContext(mock.patch.object(os, "geteuid", return_value=1000))
+        self.systemd = FakeSystemd(user=True)
+        self.enterContext(mock.patch.object(subprocess, "run", self.systemd))
+        self.units = self.home / ".config" / "systemd" / "user"
+        self.systemd.unit_paths = ["/etc/systemd/user", str(self.units)]
+
+    def unit(self, name):
+        unit = configparser.RawConfigParser(strict=False)
+        unit.optionxform = str  # type: ignore[assignment, method-assign]
+        unit.read_string((self.units / name).read_text(encoding="utf-8"))
+        return unit
+
+    def test_setup_starts_it_before_the_firewall_and_without_root(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            setup_apply._start_own_proxy(4000)
+            setup_apply.report(4000)
+
+        self.assertEqual(
+            self.systemd.actions,
+            [
+                ("daemon-reload",),
+                ("start", self.SOCKET),
+                ("enable", self.SERVICE),
+                ("restart", self.SERVICE),
+            ],
+        )
+        self.assertIn("whenever you sign in", output.getvalue())
+        self.assertNotIn("mintweir-users", output.getvalue())
+
+    def test_the_units_name_the_port_and_the_state(self):
+        system_service.enable(4000)
+
+        state = f"{self.home}/.local/state/mintweir".replace("%", "%%")
+        service = self.unit(self.SERVICE)
+        self.assertIn(
+            f'Environment="{paths.STATE_VARIABLE}={state}"',
+            (self.units / self.SERVICE).read_text(encoding="utf-8"),
+        )
+        self.assertEqual(service["Service"]["ExecStart"], "/usr/bin/mintweir start")
+        self.assertEqual(
+            self.unit(self.SOCKET)["Socket"]["ListenStream"], "127.0.0.1:4000"
+        )
+        for name in (self.SERVICE, self.SOCKET):
+            text = (self.units / name).read_text(encoding="utf-8")
+            self.assertIn(f"ConditionPathExists={state}/.secrets/foundry.json", text)
+            self.assertNotIn("@", text.replace("systemd.unit(5)", ""))
+
+    def test_repeating_setup_never_lets_go_of_the_port(self):
+        system_service.enable(4000)
+        self.systemd.actions.clear()
+        system_service.enable(4000)
+
+        self.assertEqual(
+            self.systemd.actions, [("enable", self.SERVICE), ("restart", self.SERVICE)]
+        )
+
+    def test_another_port_replaces_the_first(self):
+        system_service.enable(4000)
+        self.systemd.actions.clear()
+        system_service.enable(4001)
+
+        self.assertEqual(
+            self.systemd.actions[:4],
+            [
+                ("stop", self.SERVICE),
+                ("stop", self.SOCKET),
+                ("daemon-reload",),
+                ("start", self.SOCKET),
+            ],
+        )
+
+    def test_an_unreachable_systemd_is_never_called(self):
+        (self.runtime / "systemd" / "private").unlink()
+
+        self.assertFalse(system_service.available())
+        self.assertFalse(system_service.enable(4000))
+        self.assertFalse(system_service.holds_port())
+        self.assertEqual(self.systemd.actions, [])
+        self.assertFalse(self.units.exists())
+
+    def test_a_state_directory_that_somebody_chose_has_no_service(self):
+        paths.use(self.home / "elsewhere")
+        self.assertFalse(system_service.available())
+
+    def test_a_directory_that_only_the_shell_knows_is_not_used(self):
+        elsewhere = self.home / "elsewhere"
+        os.environ["XDG_CONFIG_HOME"] = str(elsewhere)
+        system_service.enable(4000)
+        self.assertTrue((self.units / self.SERVICE).exists())
+        self.assertFalse(elsewhere.exists())
+
+        chosen = elsewhere / "systemd" / "user"
+        self.systemd.unit_paths = [str(chosen)]
+        system_service.enable(4001)
+        self.assertTrue((chosen / self.SERVICE).exists())
+
+    def test_restarting_before_setup_is_refused(self):
+        settings.save(port=4000)
+        with self.assertRaisesRegex(OSError, "mintweir setup"):
+            system_service.restart(4000)
+        self.assertEqual(self.systemd.actions, [])
+
+    def test_a_saved_sign_in_is_the_beginning_of_ones_own_setup(self):
+        """With a shared proxy here, deploy must not be refused after a login."""
+        shared = paths.SHARED_STATE / ".secrets"
+        shared.mkdir(parents=True)
+        (shared / "foundry.json").touch()
+        self.assertEqual(paths.state_root(), paths.SHARED_STATE)
+        system_state.continue_own_setup()
+        self.assertEqual(paths.state_root(), paths.SHARED_STATE)
+
+        own = paths.own_state() / ".secrets"
+        own.mkdir(parents=True)
+        (own / "azure-login.json").touch()
+        self.assertEqual(paths.state_root(), paths.SHARED_STATE)
+        system_state.continue_own_setup()
+        self.assertEqual(os.environ[paths.STATE_VARIABLE], str(paths.own_state()))
+
+    def test_the_commands(self):
+        settings.save(port=4000)
+        self.assertEqual(run_cli("service", "start")[0], 1)
+        (paths.secrets()).mkdir(exist_ok=True)
+        (paths.secrets() / "foundry.json").touch()
+        self.enterContext(mock.patch.object(proxy_cli, "background", system_service))
+
+        system_service.enable(4000)
+        self.systemd.actions.clear()
+        status, output, _ = run_cli("service", "status")
+        self.assertEqual(status, 0)
+        for text in ("running", "4000", "your own", "journalctl --user"):
+            self.assertIn(text, output)
+
+        self.assertEqual(run_cli("service", "stop")[0], 0)
+        self.assertEqual(self.systemd.actions, [("stop", self.SOCKET, self.SERVICE)])
+        status, output, _ = run_cli("service", "status")
+        self.assertEqual(status, 1)
+        self.assertIn("stopped", output)
+
+        self.assertEqual(run_cli("service", "start")[0], 0)
+        self.assertEqual(run_cli("service", "restart")[0], 0)
+        self.assertEqual(self.systemd.active, {self.SERVICE, self.SOCKET})
+
+    def test_the_units_agree_with_those_of_a_shared_setup(self):
+        system_service.enable(settings.DEFAULT_PORT)
+        for name in (self.SERVICE, self.SOCKET):
+            packaged = configparser.RawConfigParser(strict=False)
+            packaged.optionxform = str  # type: ignore[assignment, method-assign]
+            packaged.read_string((PACKAGING / name).read_text(encoding="utf-8"))
+            own = self.unit(name)
+            for section, key in (
+                ("Service", "Type"),
+                ("Service", "ExecStart"),
+                ("Service", "Restart"),
+                ("Service", "RestartSec"),
+                ("Service", "TimeoutStartSec"),
+                ("Service", "KillMode"),
+                ("Unit", "Requires"),
+                ("Unit", "StartLimitIntervalSec"),
+                ("Socket", "ListenStream"),
+            ):
+                if packaged.has_option(section, key):
+                    self.assertEqual(own[section][key], packaged[section][key], key)
+
+
+class SharedCommandTests(ServiceTestCase):
+    @override
+    def setUp(self):
+        super().setUp()
+        self.enterContext(mock.patch.object(proxy_cli, "background", system_service))
+        settings.save(port=4000)
+
+    @unittest.skipIf(sys.platform == "win32", "POSIX accounts")
+    def test_only_root_changes_the_shared_service_and_everyone_sees_it(self):
+        self.systemd.active = {self.SERVICE, self.SOCKET}
+        with mock.patch.object(os, "geteuid", return_value=1000):
+            for name in ("start", "stop", "restart"):
+                status, _, errors = run_cli("service", name)
+                self.assertEqual(status, 1)
+                self.assertIn("run it with sudo", errors)
+                self.assertNotIn("usermod", errors)
+            status, output, _ = run_cli("service", "status")
+
+        self.assertEqual(self.systemd.actions, [])
+        self.assertEqual(status, 0)
+        self.assertIn("shared by this machine", output)
+
+    def test_without_systemd_the_commands_say_what_to_use(self):
+        with self.no_systemd():
+            status, _, errors = run_cli("service", "status")
+        self.assertEqual(status, 1)
+        self.assertIn("mintweir start", errors)
 
 
 class UpgradeTests(ServiceTestCase):
@@ -533,18 +893,39 @@ class PackagedFileTests(unittest.TestCase):
             }
             self.assertIn(expected[script], path.read_text(encoding="utf-8"))
 
-    def test_the_directories_belong_to_root_except_telemetry(self):
+    def test_the_proxy_can_change_nothing_but_its_telemetry(self):
         rows = re.findall(r"(?m)^d (\S+) +(\d+) (\S+) +(\S+)$", self.text("tmpfiles"))
-        writable = [path for path, _, owner, _ in rows if owner != "root"]
+        state = system_state.STATE.as_posix()
+        admin, service = system_state.ADMINISTRATOR, system_state.SERVICE_GROUP
 
-        self.assertEqual(len(rows), 5)
         self.assertEqual(
-            writable, [f"{system_state.STATE.as_posix()}/.local/telemetry"]
+            {path: (mode, owner) for path, mode, owner, _ in rows},
+            {
+                state: ("0755", "root"),
+                f"{state}/.secrets": ("0711", admin),
+                f"{state}/.local": ("0771", "root"),
+                f"{state}/.local/foundry-deployments": ("0750", admin),
+                f"{state}/.local/telemetry": ("0750", service),
+            },
         )
+        groups = {path: group for path, _, _, group in rows}
+        self.assertEqual(groups[f"{state}/.local"], admin)
 
+    def test_both_accounts_exist_and_may_give_files_to_the_groups(self):
         accounts = self.text("sysusers")
-        self.assertIn(f"\nu {system_state.SERVICE_GROUP} ", accounts)
-        self.assertIn(f"\ng {system_state.CLIENT_GROUP} ", accounts)
+        admin, service = system_state.ADMINISTRATOR, system_state.SERVICE_GROUP
+        clients = system_state.CLIENT_GROUP
+
+        for account in (admin, service):
+            self.assertRegex(accounts, rf'(?m)^u {account} - "[^"]+" /nonexistent$')
+        for line in (
+            f"g {clients} -",
+            f"m {admin} {service}",
+            f"m {admin} {clients}",
+            f"m {service} {clients}",
+        ):
+            self.assertIn(f"\n{line}\n", accounts)
+        self.assertNotIn(f"m {service} {admin}", accounts)
 
     def test_the_packages_agree_with_the_code(self):
         build = (PACKAGING.parent / "build.py").read_text(encoding="utf-8")
@@ -585,12 +966,11 @@ class PackagedFileTests(unittest.TestCase):
         with mock.patch.object(build, "run", run):
             self.assertRegex(build.runtime_version(), r"^[\d.]+\.202601010000$")
 
-    def test_the_command_uses_the_shared_state(self):
+    def test_the_command_leaves_the_choice_of_the_state_to_the_code(self):
         script = (PACKAGING.parent / "mintweir.sh").read_text(encoding="utf-8")
 
-        self.assertIn(
-            f"{{{paths.STATE_VARIABLE}:={system_state.STATE.as_posix()}}}", script
-        )
+        self.assertNotIn(paths.STATE_VARIABLE, script)
+        self.assertIn(f"{paths.PACKAGES.as_posix()}/bin/python3", script)
 
 
 if __name__ == "__main__":

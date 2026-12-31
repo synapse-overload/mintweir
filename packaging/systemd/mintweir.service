@@ -31,7 +31,8 @@ RuntimeDirectoryMode=0700
 UMask=0077
 
 # The account can read the model key, but not the Azure sign-in, and can change
-# none of its configuration. Only telemetry, if enabled, is written.
+# none of its configuration, which belongs to mintweir-admin. Only telemetry, if
+# enabled, is written.
 User=mintweir
 Group=mintweir
 SupplementaryGroups=mintweir-users

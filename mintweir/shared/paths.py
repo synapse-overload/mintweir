@@ -6,6 +6,7 @@ Every other module asks here, so that none of them assumes a source checkout.
 from collections.abc import Mapping
 import os
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
 
 APPLICATION = "mintweir"
@@ -15,6 +16,11 @@ APPLICATION = "mintweir"
 STATE_VARIABLE = "MINTWEIR_STATE_DIR"
 RUNTIME_VARIABLE = "MINTWEIR_RUNTIME_DIR"
 
+# Where the Linux packages install Python with everything else, and where they keep
+# the state of a setup that the whole machine shares.
+PACKAGES = Path("/usr/lib/mintweir")
+SHARED_STATE = Path("/var/lib/mintweir")
+
 _PACKAGE = Path(__file__).resolve().parents[1]
 
 # Read-only files that ship in the wheel. The template is compiled from main.bicep
@@ -22,6 +28,9 @@ _PACKAGE = Path(__file__).resolve().parents[1]
 TEMPLATE = _PACKAGE / "data" / "main.json"
 MODELS = _PACKAGE / "data" / "foundry-models.json"
 POLICY = _PACKAGE / "data" / "litellm.policy.yaml"
+# The systemd units of a user's own setup on Linux; see proxy/service.py.
+USER_SERVICE = _PACKAGE / "data" / "user.service"
+USER_SOCKET = _PACKAGE / "data" / "user.socket"
 
 # The proxy process runs here. LiteLLM puts both the working directory and the
 # directory two levels above it on sys.path, so a directory that the user
@@ -85,7 +94,40 @@ def state_root(import_root: Path = IMPORT_ROOT) -> Path:
         return configured
     if _is_checkout(import_root):
         return import_root
+    if is_packaged(import_root):
+        return _packaged_state()
+    return own_state()
+
+
+def is_packaged(import_root: Path | None = None) -> bool:
+    """Whether this copy comes from the Linux packages."""
+    return (import_root or IMPORT_ROOT).is_relative_to(PACKAGES)
+
+
+def own_state() -> Path:
+    """Return the directory for the state of a setup that only this user has."""
     return user_state_directory(os.environ, Path.home(), windows=os.name == "nt")
+
+
+def is_set_up(state: Path) -> bool:
+    return (state / ".secrets" / "foundry.json").exists()
+
+
+def use(state: Path) -> None:
+    """Work on this state from now on, also in child processes."""
+    os.environ[STATE_VARIABLE] = str(state)
+
+
+def _packaged_state() -> Path:
+    """Tell the setup of the machine from that of a user, as Docker does.
+
+    Root changes the shared one. Anyone else has their own, unless they have none
+    and there is a shared one to use.
+    """
+    if sys.platform != "win32" and os.geteuid() == 0:
+        return SHARED_STATE
+    own = own_state()
+    return SHARED_STATE if not is_set_up(own) and is_set_up(SHARED_STATE) else own
 
 
 def secrets() -> Path:

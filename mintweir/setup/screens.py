@@ -11,7 +11,11 @@ from typing import override
 from prompt_toolkit.application import Application, get_app
 from prompt_toolkit.document import Document
 from prompt_toolkit.filters import has_focus
-from prompt_toolkit.key_binding import KeyBindings, KeyPressEvent
+from prompt_toolkit.key_binding import (
+    KeyBindings,
+    KeyPressEvent,
+    merge_key_bindings,
+)
 from prompt_toolkit.layout import HSplit, Layout
 from prompt_toolkit.shortcuts import input_dialog, yes_no_dialog
 from prompt_toolkit.styles import Style
@@ -24,6 +28,7 @@ from mintweir.foundry import azure, login
 from mintweir.foundry import firewall as foundry_firewall
 from mintweir.foundry.account import AccountSelection, Target
 from mintweir.foundry.azure import FoundryError
+from mintweir.proxy.address import launch_port
 from mintweir.setup.plan import Plan, SetupOptions, check_port, port_value
 from mintweir.shared import settings
 
@@ -75,6 +80,19 @@ def ask(options: SetupOptions) -> Plan | None:
 # --- Screens ------------------------------------------------------------------
 
 
+def _show[Answer](screen: Application[Answer]) -> Answer:
+    """Run a screen. Ctrl+C leaves setup, which the library's dialogs ignore."""
+    keys = KeyBindings()
+
+    @keys.add("c-c")
+    def _(event: KeyPressEvent) -> None:
+        event.app.exit(exception=Cancelled())
+
+    present = [screen.key_bindings] if screen.key_bindings is not None else []
+    screen.key_bindings = merge_key_bindings([*present, keys])
+    return screen.run()
+
+
 def _choose(text: str, options: Sequence[tuple[str, str]], default: str) -> str:
     """Let the user pick one of the (value, label) options.
 
@@ -121,13 +139,14 @@ def _choose(text: str, options: Sequence[tuple[str, str]], default: str) -> str:
         ],
         with_background=True,
     )
-    answer = Application[str | None](
+    screen = Application[str | None](
         layout=Layout(dialog),
         key_bindings=keys,
         style=STYLE,
         mouse_support=True,
         full_screen=True,
-    ).run()
+    )
+    answer = _show(screen)
     if answer is None:
         raise Cancelled
     return answer
@@ -211,20 +230,33 @@ class _PortValidator(Validator):
 def _port() -> int:
     try:
         default = settings.saved_port()
+        if not settings.has_port():
+            default = _free_port(default)
     except ValueError:
         default = settings.DEFAULT_PORT
 
-    answer = input_dialog(
+    screen = input_dialog(
         title=TITLE,
         text="Which port should the proxy listen on? Only this machine can reach it.",
         default=str(default),
         validator=_PortValidator(),
         ok_text="Next",
         style=STYLE,
-    ).run()
+    )
+    answer = _show(screen)
     if answer is None:
         raise Cancelled
     return port_value(answer.strip())
+
+
+def _free_port(first: int) -> int:
+    """Return the first free port from here on: others may have a proxy, too."""
+    for port in range(first, first + 20):
+        try:
+            return launch_port(port)
+        except ValueError:
+            continue
+    return first
 
 
 def _firewall(options: SetupOptions, target: Target) -> bool:
@@ -243,20 +275,20 @@ def _firewall(options: SetupOptions, target: Target) -> bool:
     if foundry_firewall.is_allowed(target, address):
         return False
 
-    add: bool = yes_no_dialog(
+    screen = yes_no_dialog(
         title=TITLE,
         text=(
             f"The account's firewall does not admit this machine ({address}).\n"
             "Add its address? The rules of other machines stay as they are."
         ),
         style=STYLE,
-    ).run()
-    return add
+    )
+    return _show(screen)
 
 
 def _confirm(plan: Plan) -> None:
     firewall = "add this machine's address" if plan.update_firewall else "no change"
-    confirmed = yes_no_dialog(
+    screen = yes_no_dialog(
         title=TITLE,
         text=(
             f"Account:         {plan.target.name}\n"
@@ -269,6 +301,6 @@ def _confirm(plan: Plan) -> None:
         yes_text="Set up",
         no_text="Cancel",
         style=STYLE,
-    ).run()
-    if not confirmed:
+    )
+    if not _show(screen):
         raise Cancelled

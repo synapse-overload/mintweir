@@ -17,26 +17,44 @@ The README and [docs/rate-limiting.md](docs/rate-limiting.md) are for users. Upd
 same change that alters what a user sees or types; put reasons, evidence and internals in the
 documents above.
 
-## The system-wide installation
+## The two setups on Linux
 
-The deb and RPM packages install the files in `packaging/systemd`. They run the proxy as a
-system service, from `/var/lib/mintweir`, under its own account.
+**Whoever runs `setup` decides:** root sets up the proxy that the machine shares, anyone else one of their own.
+`shared/paths.py` picks the state for every command: a chosen directory first, then for root the shared one, and
+for a user their own, or the shared one if they have none.
 
-| File in the state directory | Who can read it, besides root |
-| --- | --- |
-| `.secrets/foundry.json`, the Azure key | the service |
-| `.secrets/proxy.key`, the port and endpoint, the deployment snapshot | the service and members of `mintweir-users` |
-| `.secrets/azure-login.json`, the Azure sign-in, and everything else | nobody |
+| | A user's own | Shared |
+| --- | --- | --- |
+| State | `~/.local/state/mintweir` | `/var/lib/mintweir` |
+| systemd | the user's; `setup` writes the units from `mintweir/data/user.*` to `~/.config/systemd/user` | the system's; the units are in `packaging/systemd` |
+| Runs as | the user | the account `mintweir` |
 
-- **Root owns the configuration.** The service can write only its telemetry, so a fault in the
-  proxy cannot change its own settings or reach the Azure sign-in. Only root runs `setup`.
+`proxy/service.py` handles both. The user's units are not files of the packages, because `packaging/build.py`
+decides the version of the runtime package: changing it makes everyone download 200 MB again.
+
+**Neither the proxy nor anything that talks to Azure runs as root.** The packages create two accounts that nobody can sign in to:
+
+| File in `/var/lib/mintweir` | Belongs to | Who else can read it |
+| --- | --- | --- |
+| `.secrets/foundry.json`, the Azure key | `mintweir-admin` | the proxy, as `mintweir` |
+| `.secrets/proxy.key`, the port and endpoint, the deployment snapshot | `mintweir-admin` | the proxy and members of `mintweir-users` |
+| `.secrets/azure-login.json`, the Azure sign-in, and everything else | `mintweir-admin` | nobody |
+
+- **`sudo` commands give up root first** (`shared/privileges.py`). Those that manage the account continue as
+  `mintweir-admin`; the proxy and the commands that only use it, as `mintweir`. `AccountTests` in
+  `tests/proxy/test_service.py` lists the account of every command, so that a new one needs a decision.
+- **What stays root:** the part of `setup` that restarts the service on the saved port, in a process of its own;
+  `service`, which only calls `systemctl`; `configure`, which changes root's own clients; and a command that is
+  given a file or directory, such as `report --output`, because the account could not use it. Without one, root must
+  not write to a directory that the proxy's account owns. `launch` is refused.
+- **The proxy cannot change its own configuration** or reach the Azure sign-in. It can write only its telemetry.
 - **`private_files.atomic_write` sets the access** before a file appears, using the list in
-  `shared/system_state.py`. A new shared file must be added there; anything else stays private to root.
+  `shared/system_state.py`. A new shared file must be added there; anything else stays private to its owner.
 - **The service never changes the firewall.** That needs the Azure sign-in, which it cannot read.
 - **systemd holds the port** (`mintweir.socket`), and the service receives it. Clients send their key
   and prompts to whatever listens there, so the port must not be free while the service starts,
-  restarts or fails. `proxy/service.py` writes the port chosen in `setup` to a drop-in file, and gives
-  the socket to a service that an earlier version set up. Without systemd, `start` opens the port
+  restarts or fails. For a shared setup, `proxy/service.py` writes the port to a drop-in file, and
+  gives the socket to a service that an earlier version set up. Without systemd, `start` opens the port
   itself before it starts LiteLLM.
 - **`Type=notify`:** the proxy tells systemd when it answers requests. LiteLLM can take over half a
   minute to load on a small computer.
@@ -65,6 +83,8 @@ uv run packaging/build.py --nfpm PATH_TO_NFPM
 - **The proxy requires the exact runtime it was built with**, because it relies on internals of one
   LiteLLM version. The runtime's version is LiteLLM's, followed by the time of its last change.
 - **Modules are compiled during the build**, because the service cannot write next to them.
+- **An upgrade restarts running proxies**, the shared one and those of everyone who is signed in, through
+  `systemctl --user --machine`. Others start the new version at their next sign-in.
 - **`litellm-enterprise` is never included.** Its license forbids distributing it. `pyproject.toml`
   excludes it, and the build fails if it appears.
 - **Supported:** Debian 13, Ubuntu 24.04 and 26.04, Fedora 45 and openSUSE Leap 16.1, on x86-64 and
@@ -80,13 +100,15 @@ for image in debian:13 ubuntu:24.04 ubuntu:26.04 fedora:45 opensuse/leap:16.1; d
 done
 ```
 
-Those containers have no systemd. To test the service too, start it in one, wait until it is up, and
+A second argument names a directory with the packages of an earlier version, to test the upgrade from it.
+
+Those containers have no systemd. To test the services too, start it in one, wait until it is up, and
 run the script there. systemd needs `SYS_ADMIN` to switch to the service's account:
 
 ```sh
 podman run --detach --name mintweir-test --systemd=always --cap-add SYS_ADMIN \
     --volume "$PWD:/src:ro" docker.io/debian:13 \
-    sh -c 'apt-get update && apt-get install -y systemd dbus procps; exec /usr/lib/systemd/systemd'
+    sh -c 'apt-get update && apt-get install -y systemd dbus-user-session libpam-systemd procps; exec /usr/lib/systemd/systemd'
 until podman exec mintweir-test test -d /run/systemd/system; do sleep 1; done
 podman exec mintweir-test /src/packaging/test-install.sh /src/dist
 podman rm --force mintweir-test

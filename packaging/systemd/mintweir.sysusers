@@ -1,3 +1,10 @@
-# The account that runs the proxy, and the group whose members may use it.
-u mintweir - "MintWeir" /var/lib/mintweir
+# The account that runs the proxy, the one that owns its configuration and the Azure
+# sign-in, and the group whose members may use the proxy. Nobody can sign in to either
+# account.
+u mintweir - "MintWeir" /nonexistent
+u mintweir-admin - "MintWeir configuration" /nonexistent
 g mintweir-users -
+# To give files to these groups, the owner has to be a member of them.
+m mintweir-admin mintweir
+m mintweir-admin mintweir-users
+m mintweir mintweir-users

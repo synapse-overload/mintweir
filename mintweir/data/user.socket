@@ -1,0 +1,15 @@
+# Written by "mintweir setup", which replaces it.
+[Unit]
+Description=Port of MintWeir
+Documentation=https://github.com/synapse-overload/mintweir
+ConditionPathExists=@STATE@/.secrets/foundry.json
+ConditionPathExists=/usr/bin/mintweir
+
+[Socket]
+# Clients send their key and prompts to whatever listens here. systemd keeps the
+# port while the service starts, restarts or fails, so that no other user of the
+# machine can take it.
+ListenStream=127.0.0.1:@PORT@
+
+[Install]
+WantedBy=sockets.target

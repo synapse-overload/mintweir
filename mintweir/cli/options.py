@@ -20,7 +20,7 @@ from mintweir.shared import ownership, paths
 
 type Decorator = Callable[[Callable[..., Any]], Callable[..., Any]]
 
-# Whether a file can be read is for the command to find out: a user of a system-wide
+# Whether a file can be read is for the command to find out: a user of a shared
 # proxy may not read its credentials, and gets advice instead of a usage error.
 FILE = click.Path(path_type=Path, readable=False)
 PORT = click.IntRange(1, 65535)
@@ -37,6 +37,9 @@ class Command(click.Command):
     def explain(self, error: Exception) -> str:
         return str(error)
 
+    def prepare(self, ctx: click.Context) -> None:
+        """Do what must come before the command itself."""
+
     @override
     def invoke(self, ctx: click.Context) -> Any:
         try:
@@ -45,6 +48,7 @@ class Command(click.Command):
             raise click.UsageError(str(error), ctx) from None
 
         try:
+            self.prepare(ctx)
             return super().invoke(ctx)
         except self.expected as error:
             raise click.ClickException(self.explain(error)) from None

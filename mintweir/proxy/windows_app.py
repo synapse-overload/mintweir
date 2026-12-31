@@ -4,7 +4,7 @@ It starts when the user signs in, without a window, and holds the proxy's port f
 as long as it runs, also while the server loads, restarts or fails. Otherwise
 another user of the machine could listen there in the meantime, and the clients
 would send that user their key and prompts. ``proxy/service.py`` is its counterpart
-for a system-wide installation on Linux.
+for Linux.
 """
 
 from collections.abc import Iterator
@@ -31,7 +31,7 @@ from mintweir.proxy.config import prepare_proxy, write_config
 from mintweir.proxy.process import set_proxy_runtime, spawn_server
 from mintweir.proxy.server.main import STATUS_PATH
 from mintweir.proxy.supervisor import State, Supervisor
-from mintweir.shared import ownership, paths, settings, system_state
+from mintweir.shared import ownership, paths, settings
 from mintweir.shared.private_files import atomic_write
 from mintweir.shared.upstream_credentials import BASE_VAR, KEY_VAR, SAVED_FILE
 
@@ -86,11 +86,6 @@ def check_available() -> None:
     """Raise ValueError, with what to use instead, where there is no app."""
     if available():
         return
-    if system_state.in_use():
-        raise ValueError(
-            "This proxy is a systemd service; use 'sudo systemctl' with "
-            f"{system_state.SERVICE} instead."
-        )
     raise ValueError(
         "There is no installed app here; run the proxy with 'mintweir start'."
     )

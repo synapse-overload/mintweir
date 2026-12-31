@@ -16,6 +16,7 @@ from typing import override
 import unittest
 from unittest.mock import Mock, patch
 
+from mintweir.cli import proxy as proxy_cli
 from mintweir.foundry.account import Target
 from mintweir.foundry.azure import FoundryError
 from mintweir.proxy import address, credentials, windows_app
@@ -23,7 +24,7 @@ from mintweir.proxy import process as proxy_process
 from mintweir.proxy.supervisor import State
 from mintweir.setup import apply as setup_apply
 from mintweir.setup.plan import Plan, check_port
-from mintweir.shared import paths, settings, system_state
+from mintweir.shared import paths, settings
 from mintweir.shared.upstream_credentials import BASE_VAR, KEY_VAR
 from tests.helpers import run_cli
 
@@ -437,6 +438,11 @@ if sys.platform == "win32":
 
 
 class CommandTests(AppTestCase):
+    @override
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch.object(proxy_cli, "background", windows_app))
+
     def test_status_of_a_running_app(self):
         state = State(4100, True, time.time(), 2, None)
         with patch.object(windows_app, "status", return_value=state):
@@ -477,17 +483,15 @@ class CommandTests(AppTestCase):
         restart.assert_called_once_with(4100)
 
     def test_without_the_app_the_commands_say_what_to_use(self):
-        for shared, advice in ((False, "mintweir start"), (True, "sudo systemctl")):
-            for name in ("start", "stop", "restart", "status"):
-                with (
-                    self.subTest(name, shared=shared),
-                    patch.object(windows_app, "available", return_value=False),
-                    patch.object(system_state, "in_use", return_value=shared),
-                ):
-                    status, _, errors = run_cli("service", name)
-                    self.assertEqual(status, 1)
-                    self.assertIn(advice, errors)
-                    self.assertEqual(errors.count("\n"), 1)
+        for name in ("start", "stop", "restart", "status"):
+            with (
+                self.subTest(name),
+                patch.object(windows_app, "available", return_value=False),
+            ):
+                status, _, errors = run_cli("service", name)
+                self.assertEqual(status, 1)
+                self.assertIn("mintweir start", errors)
+                self.assertEqual(errors.count("\n"), 1)
 
     def test_start_in_the_foreground_names_the_running_app(self):
         self.set_up()
@@ -504,8 +508,8 @@ class SetupTests(AppTestCase):
             patch.object(windows_app, "restart") as restart,
             contextlib.redirect_stdout(io.StringIO()) as output,
         ):
-            setup_apply._start_app(4100)
-            setup_apply._report(4100)
+            setup_apply._start_own_proxy(4100)
+            setup_apply.report(4100)
 
         self.registered.assert_called_once_with()
         restart.assert_called_once_with(4100)

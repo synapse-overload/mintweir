@@ -1,6 +1,6 @@
 """The few choices, none of them secret, that the commands share.
 
-Users of a system-wide proxy cannot read the credentials, so the endpoint is
+Users of a shared proxy cannot read the credentials, so the endpoint is
 repeated here: it tells them which deployment snapshot belongs to the proxy.
 """
 

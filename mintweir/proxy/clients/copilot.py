@@ -1,5 +1,6 @@
 """Copilot CLI's providers.json: this proxy's entries next to everyone else's."""
 
+from collections.abc import Set
 import json
 import os
 from pathlib import Path
@@ -49,6 +50,11 @@ def _capability_fields(model: str) -> dict[str, Any]:
     return dict(zip(CAPABILITY_FIELDS, values, strict=True))
 
 
+def key_command(key: list[str]) -> str:
+    """Return how Copilot runs the command that prints the key."""
+    return " ".join(key) if os.name == "nt" else shlex.join(key)
+
+
 def provider_entries(
     url: str, key: list[str], models_by_alias: dict[str, str]
 ) -> tuple[dict[str, str], list[dict[str, Any]]]:
@@ -58,7 +64,7 @@ def provider_entries(
         "type": "openai",
         "baseUrl": url,
         "wireApi": "responses",
-        "apiKeyCommand": " ".join(key) if os.name == "nt" else shlex.join(key),
+        "apiKeyCommand": key_command(key),
     }
 
     models = []
@@ -77,16 +83,27 @@ def provider_entries(
 
 
 def merge_providers(
-    path: Path, provider: dict[str, str], models: list[dict[str, Any]]
+    path: Path,
+    provider: dict[str, str],
+    models: list[dict[str, Any]],
+    known_commands: Set[str] = frozenset(),
 ) -> None:
-    """Add this proxy's entries to providers.json, keeping every existing setting."""
+    """Add this proxy's entries to providers.json, keeping every existing setting.
+
+    ``known_commands`` read the keys of our other proxies on this machine.
+    """
     original = path.read_bytes() if path.exists() else None
     document = json.loads(original) if original is not None else {}
     if not isinstance(document, dict):
         raise ValueError("Expected an object in providers.json; file left unchanged.")
 
     added_providers = _add_entries(
-        document, "providers", [provider], identity=("name",), path=path
+        document,
+        "providers",
+        [provider],
+        identity=("name",),
+        path=path,
+        known_commands=known_commands,
     )
     added_models = _add_entries(
         document, "models", models, identity=("provider", "id"), path=path
@@ -110,6 +127,7 @@ def _add_entries(
     *,
     identity: tuple[str, ...],
     path: Path,
+    known_commands: Set[str] = frozenset(),
 ) -> bool:
     """Append the missing entries to ``document[field]``.
 
@@ -117,8 +135,9 @@ def _add_entries(
     different settings is a conflict, and nothing should be written. What a
     model can do is no conflict: an entry that does not say gets the known
     values, and one that does keeps its own. Nor is another port of this
-    machine in an entry that is otherwise ours: it follows the proxy, because
-    whatever listens on the old port would receive the key and the prompts.
+    machine, or the key of our other proxy here, in an entry that is otherwise ours:
+    it follows the proxy, because whatever listens on the old port would receive the
+    key and the prompts.
     """
     entries = document.setdefault(field, [])
     if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
@@ -136,8 +155,12 @@ def _add_entries(
             changed = True
             continue
 
-        if len(matches) == 1 and _only_port_differs(matches[0], addition):
-            matches[0]["baseUrl"] = addition["baseUrl"]
+        if len(matches) == 1 and _is_our_other_proxy(
+            matches[0], addition, known_commands
+        ):
+            matches[0].update(
+                {key: addition[key] for key in ("baseUrl", "apiKeyCommand")}
+            )
             changed = True
 
         expected = addition
@@ -166,11 +189,19 @@ def _add_entries(
     return changed
 
 
-def _only_port_differs(entry: dict[str, Any], provider: dict[str, Any]) -> bool:
-    """Whether an entry is this proxy's provider, on another port."""
-    old, new = entry.get("baseUrl"), provider.get("baseUrl")
-    if old == new or not isinstance(old, str):
+def _is_our_other_proxy(
+    entry: dict[str, Any], provider: dict[str, Any], known_commands: Set[str]
+) -> bool:
+    """Whether an entry is ours, on another port or with the key of another proxy."""
+    moved = {key: entry.get(key) for key in ("baseUrl", "apiKeyCommand")}
+    if any(not isinstance(value, str) for value in moved.values()):
         return False
-    if not re.fullmatch(re.escape(f"http://{HOST}:") + r"\d+/v1", old):
+    if all(provider.get(key) == value for key, value in moved.items()):
         return False
-    return {**entry, **provider} == {**entry, "baseUrl": new}
+    if not re.fullmatch(
+        re.escape(f"http://{HOST}:") + r"\d+/v1", str(moved["baseUrl"])
+    ):
+        return False
+    if moved["apiKeyCommand"] not in {provider["apiKeyCommand"], *known_commands}:
+        return False
+    return {**entry, **provider, **moved} == entry
