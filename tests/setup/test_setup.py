@@ -451,6 +451,23 @@ class ScreenTests(SetupTestCase):
                 self.assertIn("cancelled", output)
                 self.assert_nothing_saved()
 
+    def test_ctrl_c_leaves_any_screen_and_changes_nothing(self):
+        ctrl_c = "\x03"
+        for keys in (
+            [ctrl_c],
+            [PICK, ctrl_c],
+            [PICK, PICK, ctrl_c],
+            [PICK, PICK, self.type_port, ctrl_c],
+            [PICK, PICK, self.type_port, ENTER, ctrl_c],
+        ):
+            with self.subTest(keys=keys):
+                # A second key, so that a screen that ignores the first ends as well.
+                status, output = self.press([*keys[:-1], keys[-1] + ENTER + ENTER])
+
+                self.assertEqual(status, 0, output)
+                self.assertIn("cancelled", output)
+                self.assert_nothing_saved()
+
     def test_declining_the_firewall_question_still_configures_the_rest(self):
         keys = PICK, PICK, self.type_port, CANCEL, ENTER
 
