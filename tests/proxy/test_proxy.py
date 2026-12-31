@@ -267,6 +267,31 @@ class ProxyTests(unittest.TestCase):
 
                 self.assertEqual(path.read_text(encoding="utf-8"), original)
 
+    def test_configure_changes_from_the_shared_proxy_to_ones_own(self):
+        path = self.directory / "providers.json"
+        self.seed_catalog(deployment("astra"))
+        args = ["configure", "--providers-file", str(path), "--port", "4011"]
+        self.assertEqual(proxy_cli.main(args), 0)
+        document = json.loads(path.read_text(encoding="utf-8"))
+        configured = json.loads(json.dumps(document))
+        provider = document["providers"][0]
+
+        def command_for(state):
+            key = state / ".secrets" / "proxy.key"
+            return client_copilot.key_command(key_argv(key))
+
+        provider["baseUrl"] = "http://127.0.0.1:32767/v1"
+        provider["apiKeyCommand"] = command_for(paths.SHARED_STATE)
+        path.write_text(json.dumps(document), encoding="utf-8")
+        self.assertEqual(proxy_cli.main(args), 0)
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8")), configured)
+
+        # The key of anything else is somebody's choice.
+        provider["apiKeyCommand"] = command_for(self.directory / "elsewhere")
+        path.write_text(json.dumps(document), encoding="utf-8")
+        self.assertEqual(proxy_cli.main(args), 1)
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8")), document)
+
     def test_a_client_keeps_its_port_when_the_default_changes(self):
         self.seed_catalog(deployment("astra"))
         settings.save(endpoint="https://test.example/openai/v1")

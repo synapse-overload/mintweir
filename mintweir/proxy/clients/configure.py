@@ -9,11 +9,13 @@ from mintweir.proxy import credentials
 from mintweir.proxy.address import base_url
 from mintweir.proxy.clients.codex import configure_codex
 from mintweir.proxy.clients.copilot import (
+    key_command,
     merge_providers,
     provider_entries,
     providers_path,
 )
 from mintweir.proxy.config import catalog
+from mintweir.shared import paths
 
 CLIENTS = ("copilot", "codex")
 
@@ -45,7 +47,19 @@ def configure(options: ConfigureOptions) -> None:
         configure_codex(url, key, models, options.default_model)
     else:
         path = options.providers_file or providers_path()
-        merge_providers(path, *provider_entries(url, key, models))
+        merge_providers(path, *provider_entries(url, key, models), _known_commands())
+
+
+def _known_commands() -> set[str]:
+    """Return the commands that read the key of a shared proxy or of the user's own.
+
+    An entry with one of them is ours, so that a user can change from one to the
+    other.
+    """
+    return {
+        key_command(key_argv(state / ".secrets" / "proxy.key"))
+        for state in (paths.SHARED_STATE, paths.own_state())
+    }
 
 
 def _configured_key_path(existing_key: Path | None) -> Path:
