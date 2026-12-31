@@ -27,7 +27,8 @@ INSTALLER = "MintWeir-setup.exe"
 MARKER = "mintweir-app"
 
 # Below the program directory, including what Python compiles there. Windows refuses
-# more than 259 characters in all. The directory takes 62 with the longest user name, and up to 20 more in a domain.
+# more than 259 characters in all. The directory takes 62 with the longest user name,
+# and up to 20 more in a domain.
 LONGEST_PATH = 170
 
 # Part of every Windows since 10. Its language version is old, but it needs no
