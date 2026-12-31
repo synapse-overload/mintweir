@@ -68,10 +68,12 @@ This moves from the shell wrapper into `shared/paths.py`, where it can be tested
 
 ## The user's service
 
-- `mintweir.service` and `mintweir.socket` for users, installed in `/usr/lib/systemd/user`. Same names, same
-  `Type=notify`, same restart rules and the same socket that holds the port as the system units.
-- `setup` writes a drop-in file with the port and the state directory to `~/.config/systemd/user`, because the
-  user's systemd does not see an `XDG_STATE_HOME` that is only set in a shell.
+- `setup` writes `mintweir.service` and `mintweir.socket` to `~/.config/systemd/user`, with the port and the state
+  directory in them. They have the same `Type=notify`, the same restart rules and the same socket that holds the
+  port as the system units.
+- They are not files of the package. Changing `packaging/build.py` to add some would make everyone download the
+  runtime of about 200 MB again, which has not changed since 0.4.0. They only start `/usr/bin/mintweir`, so a new
+  version works with old ones, and do nothing once the package is removed.
 - Protections that a user's systemd can always apply stay, such as `NoNewPrivileges` and `UMask`. Those that need
   a system service, such as a separate account and `ProtectSystem`, do not.
 - It stops when the user signs out everywhere. The README names `loginctl enable-linger` for those who want it to
@@ -143,4 +145,4 @@ translation table disappears. The shared setup becomes its own section.
 
 ## Left to the builder
 
-Wording of messages, and the format of the drop-in file.
+Wording of messages.
