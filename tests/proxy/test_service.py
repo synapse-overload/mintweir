@@ -145,6 +145,19 @@ class UserTests(NoAccountsTestCase):
         self.assertIn("sudo", errors)
         self.assertIn("'mintweir setup'", errors)
 
+    @unittest.skipIf(sys.platform == "win32", "POSIX accounts")
+    def test_every_account_command_says_who_may_use_it(self):
+        others = set(cli.foundry.commands.commands) - {"setup", "login", "logout"}
+        arguments = {"rotate-key": ["--slot", "key1", "--yes"]}
+
+        with mock.patch.object(os, "geteuid", return_value=1000):
+            for name in sorted(others):
+                with self.subTest(name):
+                    errors = self.errors(name, *arguments.get(name, []))
+                    self.assertIn("sudo", errors)
+                    self.assertIn("'mintweir setup'", errors)
+        self.assertFalse(self.state.exists())
+
     def errors(self, *argv):
         output = io.StringIO()
         with contextlib.redirect_stderr(output):

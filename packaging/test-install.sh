@@ -159,8 +159,11 @@ as member mintweir configure
 as member grep -q astra /home/member/.copilot/providers.json
 refused as member cat "$state/.secrets/foundry.json"
 refused as member cat "$state/.secrets/azure-login.json"
-refused as member mintweir setup --endpoint x
+# Managing the shared proxy takes sudo; setup would begin one of the user's own.
+refused as member mintweir target
 grep -q sudo "$work/refused" || fail "no hint about sudo"
+grep -q "'mintweir setup'" "$work/refused" || fail "no hint about a setup of one's own"
+[ ! -e /home/member/.local/state/mintweir ] || fail "a refused command wrote something"
 
 # The user's own model list, as the README says to create it.
 models=$state/.local/foundry-models.json
