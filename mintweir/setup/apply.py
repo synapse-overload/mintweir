@@ -26,8 +26,9 @@ def apply(plan: Plan) -> None:
     with keys.credential_update():
         keys.refresh_target(target)
 
-    sync.sync_deployments(
-        AccountSelection(target.subscription, target.resource_group, target.name)
+    endpoint = sync.sync_deployments(
+        AccountSelection(target.subscription, target.resource_group, target.name),
+        warn=not plan.update_firewall,
     )
     _save_local(plan.port)
     _start_own_proxy(plan.port)
@@ -47,6 +48,8 @@ def apply(plan: Plan) -> None:
                 f"{error}"
             ) from None
         print(f"The Azure firewall admits this machine's address, {address}.")
+        # Until now, the firewall may have kept the models from answering.
+        sync.detect_again(endpoint)
 
 
 def apply_offline(plan: OfflinePlan) -> None:

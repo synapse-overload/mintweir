@@ -22,7 +22,7 @@ commands that manage the Azure account behind it. See [README.md](README.md).
 | `packaging/build.py`, `packaging/scripts/` | builds the runtime and application packages; what they run when installed and removed |
 | `packaging/test-install.sh` | installs, uses and removes the packages; for disposable systems only |
 | `packaging/windows/` | the installer for Windows: its build and NSIS script, `mintweir.exe`, and a test like the one above |
-| `mintweir/data/` | files shipped in the wheel: the systemd units of a user's own setup, `main.bicep` with its compiled `main.json`, the pinned `foundry-models.json`, and the LiteLLM policy |
+| `mintweir/data/` | files shipped in the wheel: the systemd units of a user's own setup, `main.bicep` with its compiled `main.json`, and the LiteLLM policy |
 | `README.md`, `docs/rate-limiting.md` | for users: setup and daily use; limits, counters, settings and telemetry |
 | `docs/run-from-source.md` | for users without a package: running from a checkout with `uv` |
 | `docs/litellm-primer.md` | for both: the LiteLLM concepts used here, and what the proxy overrides |
@@ -43,6 +43,7 @@ one that it should not know.
 | `account.py` | selected account and Azure identity, shared by the commands |
 | `deploy.py`, `keys.py`, `quotas.py`, `sync.py` | one command group each |
 | `catalog.py` | the `models` command: what can be deployed now, in each region |
+| `capabilities.py` | what each deployed model can do, for `sync-deployments`: token limits from the public model catalog, effort levels from the model's refusal of one |
 | `firewall.py` | the `firewall` command: IP rule replacement and the deployment journal |
 | `capacity.py`, `diagnostics.py` | what a model can use of quota and capacity, for `deploy --max-quota` and `models`; reasons and recovery steps for deploy and preflight failures |
 
@@ -82,7 +83,7 @@ one that it should not know.
 | `privileges.py` | turns root into one of the two accounts of a shared setup |
 | `upstream_credentials.py` | which files hold the upstream credentials and what makes them usable |
 | `snapshot.py` | the snapshot of an account's deployments, which `sync-deployments` writes and the proxy reads |
-| `models.py` | the only reader of the model lists, the user's own and the built-in one; what each model can do |
+| `models.py` | what a model can do, as the snapshot stores it and the clients are told |
 
 ## Commands
 
@@ -119,7 +120,8 @@ Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/):
 - A command's logic takes one frozen option class, defined next to it, and never sees
   Click. `mintweir/cli/` declares a flag for each field and builds the object. A check
   of a value raises `ValueError`.
-- Tests never call Azure. Patch `mintweir.foundry.azure.request`, and patch
+- Tests never call Azure. Patch `mintweir.foundry.azure.request` and
+  `mintweir.foundry.capabilities.detect`, and patch
   `mintweir.shared.paths.state_root` to redirect files to a temporary directory.
 - Never print or log keys or tokens. Pass `sensitive=True` for an Azure request whose
   response holds keys or account details.

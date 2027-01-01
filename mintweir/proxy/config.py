@@ -12,6 +12,7 @@ import yaml
 from mintweir.proxy.credentials import azure_credentials
 from mintweir.proxy.server.admission import deployment_overrides, settings_for
 from mintweir.shared import paths, settings
+from mintweir.shared.models import Capabilities, ServedModel
 from mintweir.shared.snapshot import (
     LIMITS,
     MODEL_NAME,
@@ -232,15 +233,7 @@ def _route(row: Row, caps: dict[str, int], notes: list[str]) -> dict[str, Any]:
     }
 
 
-def models_for(config: dict[str, Any]) -> dict[str, str]:
-    """Map each route name to the Azure model behind it."""
-    return {
-        entry["model_name"]: entry["model_info"]["base_model"].removeprefix("azure/")
-        for entry in config["model_list"]
-    }
-
-
-def catalog(credentials: Path | None = None) -> dict[str, str]:
+def catalog(credentials: Path | None = None) -> dict[str, ServedModel]:
     """Return the routes the proxy would serve for these credentials."""
     try:
         endpoint, _ = azure_credentials(credentials)
@@ -248,8 +241,18 @@ def catalog(credentials: Path | None = None) -> dict[str, str]:
         # A user of the shared proxy, who may not read the Azure key.
         endpoint = settings.saved_endpoint()
 
-    config, _ = effective_config(paths.POLICY, paths.state_root(), endpoint)
-    return models_for(config)
+    root = paths.state_root()
+    config, _ = effective_config(paths.POLICY, root, endpoint)
+
+    snapshot = load_snapshot(root, endpoint) or {"deployments": {}}
+    rows = {row["name"]: row for row in snapshot["deployments"].values()}
+
+    return {
+        name: ServedModel(
+            rows[name]["model"], Capabilities.read(rows[name].get("capabilities", {}))
+        )
+        for name in (entry["model_name"] for entry in config["model_list"])
+    }
 
 
 def prepare_proxy(

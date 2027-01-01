@@ -170,9 +170,8 @@ The release's files have no version in their names, because the README links to 
 Commit the Bicep template, Python package, LiteLLM configuration, and `uv.lock`.
 Credentials, virtual environments, session histories, and quota exports stay local.
 
-After changing `main.bicep` or `foundry-models.json`, also rebuild the template that the package
-ships, with the [Bicep](https://github.com/Azure/bicep/releases) version pinned in
-[`ci.yml`](.github/workflows/ci.yml), which compares the two:
+After changing `main.bicep`, also rebuild the template that the package ships, with the
+[Bicep](https://github.com/Azure/bicep/releases) version pinned in [`ci.yml`](.github/workflows/ci.yml), which compares the two:
 
 ```sh
 cd mintweir/data && bicep build main.bicep --stdout > main.json

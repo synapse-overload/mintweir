@@ -4,18 +4,25 @@ from collections.abc import Callable
 from typing import Any
 
 from mintweir.foundry import account as foundry_account
+from mintweir.foundry import capabilities
 from mintweir.foundry.account import AccountSelection
 from mintweir.foundry.azure import FoundryError
 from mintweir.shared import paths, snapshot
+from mintweir.shared.models import Capabilities
 from mintweir.shared.private_files import exclusive_lock
+from mintweir.shared.upstream_credentials import responses_endpoint, valid_key
 
 
 def sync_deployments(
-    account: AccountSelection, *, report: Callable[[str], None] = print
+    account: AccountSelection,
+    *,
+    report: Callable[[str], None] = print,
+    warn: bool = True,
 ) -> str:
     """Save a key-free snapshot of the account's deployments.
 
-    Progress goes to ``report``. Returns the account's endpoint.
+    Progress goes to ``report``. ``warn`` is False if ``detect_again`` follows, whose
+    warnings then count. Returns the account's endpoint.
     """
     target, endpoint = foundry_account.account_details(
         foundry_account.resolve_target(account), require_key_auth=False
@@ -35,6 +42,15 @@ def sync_deployments(
         except ValueError as error:
             raise FoundryError(str(error)) from None
 
+        same_account = (
+            previous and previous["account"].casefold() == str(target).casefold()
+        )
+        warnings = capabilities.detect(
+            deployments,
+            endpoint,
+            _saved_key(endpoint),
+            previous["deployments"] if previous and same_account else {},
+        )
         snapshot.save_snapshot(paths.state_root(), endpoint, target, deployments)
 
     report(
@@ -50,12 +66,50 @@ def sync_deployments(
             "the proxy will not start with this snapshot."
         )
 
-    if previous and previous["account"].casefold() == str(target).casefold():
+    for warning in warnings if warn else ():
+        report(f"Warning: {warning}")
+
+    if previous and same_account:
         changed = _changed_names(previous["deployments"], deployments)
         report(f"Changed since last sync: {', '.join(changed) or 'none'}")
 
     report("Restart the proxy to apply the snapshot.")
     return endpoint
+
+
+def detect_again(endpoint: str, *, report: Callable[[str], None] = print) -> None:
+    """Detect what the models can do, for the deployments of the last sync.
+
+    Setup syncs before it opens the account's firewall, which until then keeps the
+    models from answering.
+    """
+    root = paths.state_root()
+    path = snapshot.snapshot_path(root, endpoint)
+
+    with exclusive_lock(path.with_suffix(".lock")):
+        saved = snapshot.load_snapshot(root, endpoint)
+        if saved is None:
+            return
+        deployments = saved["deployments"]
+        warnings = capabilities.detect(
+            deployments, endpoint, _saved_key(endpoint), deployments
+        )
+        snapshot.save_snapshot(root, endpoint, saved["account"], deployments)
+
+    for warning in warnings:
+        report(f"Warning: {warning}")
+
+
+def _saved_key(endpoint: str) -> str | None:
+    """Return the saved key if it belongs to this endpoint."""
+    try:
+        saved = foundry_account.read_json_credentials() or {}
+        key = saved.get("api_key")
+        if responses_endpoint(saved.get("endpoint")) == responses_endpoint(endpoint):
+            return key if valid_key(key) else None
+    except FoundryError, OSError, ValueError:
+        pass
+    return None
 
 
 def _describe_deployment(row: dict[str, Any]) -> str:
@@ -73,6 +127,14 @@ def _describe_deployment(row: dict[str, Any]) -> str:
             limits.append(f"{row['limits'][unit]:,} {unit.upper()}")
         else:
             limits.append(f"{unit.upper()} not reported")
+
+    found = Capabilities.read(row.get("capabilities", {}))
+    if found.max_prompt_tokens and found.max_output_tokens:
+        limits.append(
+            f"prompt {found.max_prompt_tokens:,}, output {found.max_output_tokens:,}"
+        )
+    if found.reasoning_efforts:
+        limits.append(f"effort {'/'.join(found.reasoning_efforts)}")
 
     return f"  {name}: {row['model']}{version}{sku}; {', '.join(limits)}"
 

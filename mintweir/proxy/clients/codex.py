@@ -12,6 +12,7 @@ from typing import Any
 import tomlkit
 from tomlkit.toml_document import TOMLDocument
 
+from mintweir.shared.models import Capabilities, ServedModel
 from mintweir.shared.private_files import atomic_write, exclusive_lock, reject_links
 
 PROVIDER = "litellm-foundry"
@@ -49,30 +50,46 @@ def _bundled_models() -> dict[str, dict[str, Any]]:
         ) from None
 
 
-def _model_catalog(models_by_alias: dict[str, str]) -> str:
+def _basic_settings(known: Capabilities) -> dict[str, Any]:
+    """Describe a model that Codex does not know, from what Azure reported."""
+    efforts = known.reasoning_efforts or ()
+    settings: dict[str, Any] = {
+        "base_instructions": "Help the user with their coding tasks.",
+        "supported_reasoning_levels": [
+            {"effort": effort, "description": effort} for effort in efforts
+        ],
+        "shell_type": "shell_command",
+        "support_verbosity": False,
+        "truncation_policy": {"mode": "tokens", "limit": 10000},
+        "experimental_supported_tools": [],
+    }
+    if efforts:
+        default = "medium" if "medium" in efforts else efforts[0]
+        settings["default_reasoning_level"] = default
+    if known.max_prompt_tokens is not None:
+        settings["context_window"] = known.max_prompt_tokens
+    if known.vision is not None:
+        settings["input_modalities"] = ["text", "image"] if known.vision else ["text"]
+    return settings
+
+
+def _model_catalog(models_by_alias: dict[str, ServedModel]) -> str:
     bundled = _bundled_models()
     entries: list[dict[str, Any]] = []
     for alias, model in models_by_alias.items():
-        template = bundled.get(model.casefold())
+        template = bundled.get(model.name.casefold())
         if template is None:
             print(
-                f"Warning: Codex has no metadata for {model}; using basic "
+                f"Warning: Codex has no metadata for {model.name}; using basic "
                 f"settings for {alias}.",
                 file=sys.stderr,
             )
-            template = {
-                "base_instructions": "Help the user with their coding tasks.",
-                "supported_reasoning_levels": [],
-                "shell_type": "shell_command",
-                "support_verbosity": False,
-                "truncation_policy": {"mode": "tokens", "limit": 10000},
-                "experimental_supported_tools": [],
-            }
+            template = _basic_settings(model.capabilities)
         entries.append(
             {
                 **template,
                 "slug": alias,
-                "display_name": f"{model} (Foundry: {alias})",
+                "display_name": f"{model.name} (Foundry: {alias})",
                 "visibility": "list",
                 "supported_in_api": True,
                 "priority": len(entries),
@@ -189,7 +206,7 @@ def _codex_home() -> Path:
 def configure_codex(
     url: str,
     key: list[str],
-    models_by_alias: dict[str, str],
+    models_by_alias: dict[str, ServedModel],
     default_model: str | None,
 ) -> None:
     if default_model is not None and default_model not in models_by_alias:

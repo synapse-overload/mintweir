@@ -24,9 +24,6 @@ What differs from an installed package:
   in `.local`. Keep the checkout somewhere only trusted users can write. If you move it, remove the
   old `litellm` provider entries and rerun `configure`, so that the path of the key is correct.
 - **Settings:** edit `mintweir/data/litellm.policy.yaml` in the checkout.
-- **Models to deploy:** copy `mintweir/data/foundry-models.json` to `.local` in the checkout, creating
-  that directory if needed, and
-  [edit the copy](../README.md#choose-which-models-to-deploy).
 
 ## Start Copilot with a temporary proxy
 

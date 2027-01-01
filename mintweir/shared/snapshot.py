@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 from typing import Any
 
+from mintweir.shared.models import Capabilities
 from mintweir.shared.private_files import atomic_write, read_json
 from mintweir.shared.upstream_credentials import responses_endpoint
 
@@ -237,6 +238,9 @@ def _check_row(key: str, row: Any) -> None:
         or not valid_limits(row["limits"])
     ):
         raise ValueError
+
+    # Snapshots of earlier versions do not have them.
+    Capabilities.read(row.get("capabilities", {}))
 
 
 def unavailability(row: Row) -> str | None:

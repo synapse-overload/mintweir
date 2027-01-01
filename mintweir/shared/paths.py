@@ -23,10 +23,8 @@ SHARED_STATE = Path("/var/lib/mintweir")
 
 _PACKAGE = Path(__file__).resolve().parents[1]
 
-# Read-only files that ship in the wheel. The template is compiled from main.bicep
-# and foundry-models.json, because only the Bicep compiler can read those.
+# Read-only files that ship in the wheel. The template is compiled from main.bicep.
 TEMPLATE = _PACKAGE / "data" / "main.json"
-MODELS = _PACKAGE / "data" / "foundry-models.json"
 POLICY = _PACKAGE / "data" / "litellm.policy.yaml"
 # The systemd units of a user's own setup on Linux; see proxy/service.py.
 USER_SERVICE = _PACKAGE / "data" / "user.service"
@@ -133,11 +131,6 @@ def _packaged_state() -> Path:
 def secrets() -> Path:
     """Return the directory of the saved credentials and the proxy key."""
     return state_root() / ".secrets"
-
-
-def user_models() -> Path:
-    """Return the user's own list of models, which need not exist."""
-    return state_root() / ".local" / MODELS.name
 
 
 def telemetry() -> Path:

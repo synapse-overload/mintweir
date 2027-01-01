@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.50.24.23643",
-      "templateHash": "14546058654987942432"
+      "templateHash": "4493877823309262352"
     }
   },
   "parameters": {
@@ -30,19 +30,11 @@
         "description": "Azure region for the account and any requested model deployments."
       }
     },
-    "modelCapacity": {
-      "type": "int",
-      "defaultValue": 0,
-      "minValue": 0,
+    "models": {
+      "type": "array",
+      "defaultValue": [],
       "metadata": {
-        "description": "Fixed Global Standard capacity for all models. Zero leaves models undeployed unless overridden in modelCapacities."
-      }
-    },
-    "modelCapacities": {
-      "type": "object",
-      "defaultValue": {},
-      "metadata": {
-        "description": "Global Standard capacity overrides keyed by deployment alias. Zero leaves that model undeployed."
+        "description": "The models to deploy as Global Standard: objects with alias, name, version and capacity."
       }
     },
     "environment": {
@@ -54,68 +46,6 @@
     }
   },
   "variables": {
-    "$fxv#0": [
-      {
-        "alias": "luna",
-        "name": "gpt-6-luna",
-        "version": "2026-09-22",
-        "max_prompt_tokens": 922000,
-        "max_output_tokens": 128000,
-        "reasoning_efforts": [
-          "none",
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max"
-        ]
-      },
-      {
-        "alias": "astra",
-        "name": "gpt-6.2-astra",
-        "version": "2026-11-17",
-        "max_prompt_tokens": 922000,
-        "max_output_tokens": 128000,
-        "reasoning_efforts": [
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max"
-        ]
-      },
-      {
-        "alias": "sol",
-        "name": "gpt-6.2-sol",
-        "version": "2026-11-17",
-        "max_prompt_tokens": 922000,
-        "max_output_tokens": 128000,
-        "reasoning_efforts": [
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max"
-        ]
-      },
-      {
-        "alias": "terra",
-        "name": "gpt-6.1-terra",
-        "version": "2026-10-26",
-        "max_prompt_tokens": 922000,
-        "max_output_tokens": 128000,
-        "reasoning_efforts": [
-          "none",
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max"
-        ]
-      }
-    ],
-    "models": "[variables('$fxv#0')]",
-    "requestedModels": "[filter(map(variables('models'), lambda('model', createObject('alias', lambdaVariables('model').alias, 'name', lambdaVariables('model').name, 'version', lambdaVariables('model').version, 'capacity', coalesce(tryGet(parameters('modelCapacities'), lambdaVariables('model').alias), parameters('modelCapacity'))))), lambda('model', greater(lambdaVariables('model').capacity, 0)))]",
     "allowedPublicIpCidr": "[format('{0}/32', parameters('allowedPublicIp'))]",
     "commonTags": {
       "environment": "[parameters('environment')]",
@@ -153,22 +83,22 @@
     {
       "copy": {
         "name": "deployments",
-        "count": "[length(variables('requestedModels'))]",
+        "count": "[length(parameters('models'))]",
         "mode": "serial",
         "batchSize": 1
       },
       "type": "Microsoft.CognitiveServices/accounts/deployments",
       "apiVersion": "2025-06-01",
-      "name": "[format('{0}/{1}', parameters('foundryName'), variables('requestedModels')[copyIndex()].alias)]",
+      "name": "[format('{0}/{1}', parameters('foundryName'), parameters('models')[copyIndex()].alias)]",
       "sku": {
         "name": "GlobalStandard",
-        "capacity": "[variables('requestedModels')[copyIndex()].capacity]"
+        "capacity": "[parameters('models')[copyIndex()].capacity]"
       },
       "properties": {
         "model": {
           "format": "OpenAI",
-          "name": "[variables('requestedModels')[copyIndex()].name]",
-          "version": "[variables('requestedModels')[copyIndex()].version]"
+          "name": "[parameters('models')[copyIndex()].name]",
+          "version": "[parameters('models')[copyIndex()].version]"
         },
         "raiPolicyName": "Microsoft.DefaultV2"
       },
@@ -259,7 +189,7 @@
     },
     "deploymentNames": {
       "type": "object",
-      "value": "[toObject(variables('requestedModels'), lambda('model', lambdaVariables('model').alias), lambda('model', lambdaVariables('model').alias))]"
+      "value": "[toObject(parameters('models'), lambda('model', lambdaVariables('model').alias), lambda('model', lambdaVariables('model').alias))]"
     },
     "nsgResourceId": {
       "type": "string",

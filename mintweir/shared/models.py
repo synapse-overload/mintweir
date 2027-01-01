@@ -1,157 +1,64 @@
-"""The models that ``deploy`` creates, and what each of them can do.
+"""What a model can do, as Azure reported it.
 
-This module alone reads both lists: the built-in ``foundry-models.json``, and the
-user's own file of the same name in the state directory, which replaces it.
-Bicep deploys from the list, the capacity preflight checks it, and clients are
-told what its models can do.
+``sync-deployments`` detects it and keeps it in the snapshot; ``configure`` tells
+the clients. What could not be detected stays None and is left out: a client's own
+default is better than a guess.
 """
 
-from collections import Counter
-from dataclasses import dataclass
-import json
-from pathlib import Path
-from typing import Any
+from dataclasses import dataclass, fields
+import re
+from typing import Any, Self
 
-from mintweir.shared import paths, system_state
-from mintweir.shared.snapshot import MODEL_NAME
-
-# One model as it is written in a list.
-Model = dict[str, Any]
-
-REQUIRED_FIELDS = ("alias", "name", "version")
-
-# What Copilot is told about a model. It needs all of these or none.
-LIMIT_FIELDS = ("max_prompt_tokens", "max_output_tokens", "reasoning_efforts")
+EFFORT = re.compile(r"[a-z][a-z0-9_-]*")
 
 
 @dataclass(frozen=True)
-class ModelList:
-    """The models of one file, checked, in the order of the file."""
+class Capabilities:
+    """The limits and abilities of one model; None means unknown."""
 
-    path: Path
-    models: list[Model]
-    is_users: bool
+    max_prompt_tokens: int | None = None
+    max_output_tokens: int | None = None
+    vision: bool | None = None
+    tool_calls: bool | None = None
+    reasoning: bool | None = None
+    # Empty for a model that does not accept an effort level.
+    reasoning_efforts: tuple[str, ...] | None = None
 
+    def document(self) -> dict[str, Any]:
+        """Return the known values, as the snapshot stores them."""
+        values = {field.name: getattr(self, field.name) for field in fields(self)}
+        if self.reasoning_efforts is not None:
+            values["reasoning_efforts"] = list(self.reasoning_efforts)
+        return {name: value for name, value in values.items() if value is not None}
 
-def model_list() -> ModelList:
-    """Return the list to deploy: the user's own, or the built-in one without it.
+    @classmethod
+    def read(cls, document: Any) -> Self:
+        """Read what ``document`` returned; raise ValueError if it is malformed."""
+        names = {field.name for field in fields(cls)}
+        if not isinstance(document, dict) or not names.issuperset(document):
+            raise ValueError("Invalid model capabilities.")
 
-    Raises ValueError, naming the file and the wrong entry, if it cannot be used.
-    """
-    own = _users_models()
-    if own is None:
-        return ModelList(paths.MODELS, pinned_models(), is_users=False)
-    return ModelList(paths.user_models(), own, is_users=True)
-
-
-def pinned_models() -> list[Model]:
-    """Return the built-in models."""
-    return _checked(paths.MODELS, paths.MODELS.read_bytes())
-
-
-def model_limits(name: str) -> Model | None:
-    """Return the entry that says what the model with this Azure name can do.
-
-    A user's list may leave out models or their limits, so the built-in list
-    fills in what it does not say.
-    """
-    wanted = name.casefold()
-    for model in [*(_users_models() or []), *pinned_models()]:
-        if model["name"].casefold() == wanted and LIMIT_FIELDS[0] in model:
-            return model
-    return None
-
-
-def _users_models() -> list[Model] | None:
-    """Return the models of the user's own list, or None if there is none."""
-    path = paths.user_models()
-    try:
-        content = path.read_bytes()
-    except FileNotFoundError:
-        return None
-    except PermissionError:
-        raise ValueError(_unreadable(path)) from None
-    return _checked(path, content)
+        values = dict(document)
+        for name, value in document.items():
+            match name:
+                case "max_prompt_tokens" | "max_output_tokens":
+                    valid = type(value) is int and value > 0
+                case "reasoning_efforts":
+                    valid = isinstance(value, list) and all(
+                        isinstance(effort, str) and EFFORT.fullmatch(effort)
+                        for effort in value
+                    )
+                    values[name] = tuple(value) if valid else None
+                case _:
+                    valid = type(value) is bool
+            if not valid:
+                raise ValueError(f"Invalid model capability: {name}.")
+        return cls(**values)
 
 
-def _unreadable(path: Path) -> str:
-    message = f"You may not read the model list {path}. It holds no secrets"
-    if system_state.in_use():
-        return f"{message}, so make it readable: sudo chmod 644 {path}"
-    return f"{message}, so make it readable for your user."
+@dataclass(frozen=True)
+class ServedModel:
+    """The Azure model behind a route of the proxy."""
 
-
-def _checked(path: Path, content: bytes) -> list[Model]:
-    """Return the models in a file, or raise ValueError for the first mistake."""
-    try:
-        # Some Windows editors start a file with a byte order mark.
-        models = json.loads(content.decode("utf-8-sig"))
-    except ValueError as error:
-        raise ValueError(f"{path} is not valid JSON: {error}") from None
-
-    if not isinstance(models, list) or not models:
-        raise ValueError(f"{path} must hold a JSON list with at least one model.")
-
-    for number, model in enumerate(models, start=1):
-        if problem := _problem(model):
-            alias = model.get("alias") if isinstance(model, dict) else None
-            label = f"{number} ({alias})" if isinstance(alias, str) else str(number)
-            raise ValueError(f"{path}, model {label}: {problem}.")
-
-    # Azure does not distinguish deployment names by case.
-    aliases = Counter(model["alias"].casefold() for model in models)
-    if repeated := [alias for alias, count in aliases.items() if count > 1]:
-        raise ValueError(
-            f"{path}: each alias must be unique, but these are repeated: "
-            f"{', '.join(repeated)}."
-        )
-    return models
-
-
-def _problem(model: Any) -> str | None:
-    """Say what is wrong with one entry of a list, or return None."""
-    if not isinstance(model, dict):
-        return "expected an object in braces"
-
-    for field in REQUIRED_FIELDS:
-        if field not in model:
-            return f'"{field}" is missing'
-        if not isinstance(model[field], str) or not model[field].strip():
-            return f'"{field}" must be text in quotes'
-
-    for field in ("alias", "name"):
-        if not MODEL_NAME.fullmatch(model[field]):
-            return (
-                f'"{field}" may only hold letters, digits and . _ : - and must '
-                "start with a letter or digit"
-            )
-
-    if unknown := [key for key in model if key not in REQUIRED_FIELDS + LIMIT_FIELDS]:
-        return f'"{unknown[0]}" is not a known field'
-
-    return _limits_problem(model)
-
-
-def _limits_problem(model: Model) -> str | None:
-    """Say what is wrong with the optional fields of an entry."""
-    given = [field for field in LIMIT_FIELDS if field in model]
-    if not given:
-        return None
-
-    if missing := [field for field in LIMIT_FIELDS if field not in model]:
-        return (
-            f'"{missing[0]}" is missing; give all of {", ".join(LIMIT_FIELDS)}, or none'
-        )
-
-    for field in ("max_prompt_tokens", "max_output_tokens"):
-        if type(model[field]) is not int or model[field] <= 0:
-            return f'"{field}" must be a whole number above zero'
-
-    efforts = model["reasoning_efforts"]
-    if (
-        not isinstance(efforts, list)
-        or not efforts
-        or any(not isinstance(effort, str) or not effort for effort in efforts)
-    ):
-        return '"reasoning_efforts" must be a list of names, such as ["low", "high"]'
-    return None
+    name: str
+    capabilities: Capabilities = Capabilities()
