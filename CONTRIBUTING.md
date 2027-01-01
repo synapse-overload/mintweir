@@ -120,11 +120,25 @@ proxy's state.
 ### The installer for Windows
 
 `packaging/windows/build_installer.py` builds `MintWeir-setup.exe`. It runs on Windows and needs
-[NSIS](https://nsis.sourceforge.io) 3, of which the ZIP file is enough:
+[uv](https://docs.astral.sh/uv/) and [NSIS](https://nsis.sourceforge.io). Get NSIS once, in PowerShell from
+the root of the checkout. It is a ZIP file, so nothing is installed:
 
 ```powershell
-uv run packaging/windows/build_installer.py --nsis PATH_TO_MAKENSIS
+mkdir -Force .local\nsis
+curl.exe -fL -o .local\nsis\nsis.zip "https://downloads.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip"
+(Get-FileHash .local\nsis\nsis.zip).Hash -eq "ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8"
+Expand-Archive .local\nsis\nsis.zip .local\nsis
 ```
+
+Go on only if the third command prints `True`. The version and checksum are those of
+[`packages.yml`](.github/workflows/packages.yml); change them together. Then build what is checked out:
+
+```powershell
+uv run --locked packaging/windows/build_installer.py --nsis .local\nsis\nsis-3.13\makensis.exe
+```
+
+This takes a few minutes and writes `dist\MintWeir-setup.exe`, or to another directory with `--out`. Its
+version is the one in `pyproject.toml`.
 
 - **One file** holds Python, the locked dependencies and the proxy, about 100 MB. It installs to
   `%LOCALAPPDATA%\Programs\MintWeir` for the current user.
@@ -170,9 +184,8 @@ The release's files have no version in their names, because the README links to 
 Commit the Bicep template, Python package, LiteLLM configuration, and `uv.lock`.
 Credentials, virtual environments, session histories, and quota exports stay local.
 
-After changing `main.bicep` or `foundry-models.json`, also rebuild the template that the package
-ships, with the [Bicep](https://github.com/Azure/bicep/releases) version pinned in
-[`ci.yml`](.github/workflows/ci.yml), which compares the two:
+After changing `main.bicep`, also rebuild the template that the package ships, with the
+[Bicep](https://github.com/Azure/bicep/releases) version pinned in [`ci.yml`](.github/workflows/ci.yml), which compares the two:
 
 ```sh
 cd mintweir/data && bicep build main.bicep --stdout > main.json

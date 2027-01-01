@@ -54,14 +54,36 @@ class Region:
     usage: list[dict[str, Any]]
 
 
-def read_region(subscription: str, name: str) -> Region:
-    """Read what is needed to check any number of models in a region."""
-    catalog = azure.listing(
-        f"{_provider(subscription)}/locations/{name}/models",
+def regional_models(subscription: str, region: str) -> list[dict[str, Any]]:
+    """Return Azure's catalog of the models in a region."""
+    return azure.listing(
+        f"{_provider(subscription)}/locations/{region}/models",
         azure.COGNITIVE_SERVICES_API,
         action="list the available models",
     )
+
+
+def read_region(subscription: str, name: str) -> Region:
+    """Read what is needed to check any number of models in a region."""
+    catalog = regional_models(subscription, name)
     return Region(name, catalog, regional_usage(subscription, name))
+
+
+def default_version(catalog: list[dict[str, Any]], name: str) -> str | None:
+    """Return the version of a model that Azure deploys unless told otherwise."""
+    for kind in KINDS:
+        for row in catalog:
+            model = row.get("model")
+            version = field(model, "version")
+            if (
+                text(row.get("kind")) == kind
+                and text(field(model, "format")) == FORMAT.casefold()
+                and text(field(model, "name")) == name.casefold()
+                and field(model, "isDefaultVersion") is True
+                and isinstance(version, str)
+            ):
+                return version
+    return None
 
 
 # ``deploy --max-quota`` and ``models`` both take these steps for each model, so that

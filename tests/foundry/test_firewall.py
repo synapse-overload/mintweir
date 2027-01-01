@@ -36,6 +36,7 @@ def redeployment():
     return foundry_deploy.DeployOptions(
         account=foundry_account.AccountSelection(SUB, GROUP, NAME),
         location=foundry_deploy.DEFAULT_LOCATION,
+        model=("luna=gpt-test@1",),
         capacity=10,
         max_quota=False,
         public_ip=NEW,

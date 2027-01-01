@@ -13,6 +13,7 @@ from mintweir.proxy.clients.copilot import (
     merge_providers,
     provider_entries,
     providers_path,
+    warn_about_unknown,
 )
 from mintweir.proxy.config import catalog
 from mintweir.shared import paths
@@ -48,6 +49,7 @@ def configure(options: ConfigureOptions) -> None:
     else:
         path = options.providers_file or providers_path()
         merge_providers(path, *provider_entries(url, key, models), _known_commands())
+        warn_about_unknown(models)
 
 
 def _known_commands() -> set[str]:

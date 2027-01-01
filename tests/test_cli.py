@@ -43,6 +43,7 @@ FLAGS: dict[str, dict[str, Any]] = {
     "deploy": ACCOUNT
     | {
         "--location": "francecentral",
+        "--model": (),
         "--capacity": None,
         "--max-quota": False,
         "--public-ip": None,
@@ -159,7 +160,7 @@ class FlagTests(unittest.TestCase):
 
     def test_flags_that_exclude_each_other_are_usage_errors(self):
         for argv in (
-            ["deploy", "--capacity", "10", "--max-quota"],
+            ["deploy", "--model", "m", "--capacity", "10", "--max-quota"],
             ["firewall", "--old-ip", "203.0.113.4", "--keep-existing"],
         ):
             with (
@@ -168,6 +169,25 @@ class FlagTests(unittest.TestCase):
             ):
                 self.assertEqual(cli.main(argv), 2)
                 self.assertIn("cannot be combined", errors.getvalue())
+
+    def test_deploy_needs_models_together_with_their_size(self):
+        cases = {
+            ("--capacity", "10"): "Say which models",
+            ("--max-quota",): "Say which models",
+            ("--model", "gpt-a"): "needs --max-quota or --capacity",
+            ("--max-quota", "--model", "a b"): "Expected [ALIAS=]NAME[@VERSION]",
+            ("--max-quota", "--model", "=gpt-a"): "Expected [ALIAS=]NAME[@VERSION]",
+            ("--max-quota", "--model", "gpt-a@"): "Expected [ALIAS=]NAME[@VERSION]",
+            ("--max-quota", "--model", "x=gpt-a", "--model", "X=gpt-b"): "of its own",
+        }
+        for flags, message in cases.items():
+            with (
+                self.subTest(flags),
+                contextlib.redirect_stderr(io.StringIO()) as errors,
+            ):
+                self.assertEqual(cli.main(["deploy", *flags]), 2)
+                # Click wraps long messages.
+                self.assertIn(message, " ".join(errors.getvalue().split()))
 
     def test_every_flag_reaches_its_field(self):
         for name, command in cli.commands.commands.items():

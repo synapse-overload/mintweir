@@ -145,16 +145,25 @@ def logout() -> None:
 @account_flags
 @click.option("--location", default=foundry_deploy.DEFAULT_LOCATION, show_default=True)
 @click.option(
+    "--model",
+    multiple=True,
+    metavar="[ALIAS=]NAME[@VERSION]",
+    help=(
+        "Deploy this model, by default in Azure's default version and under its own "
+        "name; repeat for more. 'models' lists them (default: no models)."
+    ),
+)
+@click.option(
     "--capacity",
     type=click.IntRange(1, 1000),
-    help="Deploy every model of the list at a fixed capacity.",
+    help="Deploy each model at this fixed capacity.",
 )
 @click.option(
     "--max-quota",
     is_flag=True,
     help=(
-        "Deploy the models of the list at their largest preflighted capacity, "
-        "skipping any that is unavailable (default: no models)."
+        "Deploy each model at its largest preflighted capacity, skipping any that "
+        "is unavailable."
     ),
 )
 @click.option("--public-ip", help="Public IPv4 (otherwise discovered via ipify.org).")
@@ -168,11 +177,7 @@ def logout() -> None:
 )
 @takes(foundry_deploy.DeployOptions)
 def deploy(options: foundry_deploy.DeployOptions) -> None:
-    """Create a resource group and deploy the account template.
-
-    The list of models is the built-in one, unless your own exists at
-    .local/foundry-models.json in the state directory.
-    """
+    """Create a resource group and deploy the account template."""
     foundry_deploy.deploy(options)
 
 

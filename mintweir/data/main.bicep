@@ -11,23 +11,11 @@ param allowedPublicIp string
 @description('Azure region for the account and any requested model deployments.')
 param location string = resourceGroup().location
 
-@description('Fixed Global Standard capacity for all models. Zero leaves models undeployed unless overridden in modelCapacities.')
-@minValue(0)
-param modelCapacity int = 0
-
-@description('Global Standard capacity overrides keyed by deployment alias. Zero leaves that model undeployed.')
-param modelCapacities object = {}
+@description('The models to deploy as Global Standard: objects with alias, name, version and capacity.')
+param models array = []
 
 @description('A short label used in resource tags.')
 param environment string = 'dev'
-
-var models = loadJsonContent('foundry-models.json')
-var requestedModels = filter(map(models, model => {
-  alias: model.alias
-  name: model.name
-  version: model.version
-  capacity: modelCapacities[?model.alias] ?? modelCapacity
-}), model => model.capacity > 0)
 
 var allowedPublicIpCidr = '${allowedPublicIp}/32'
 
@@ -68,7 +56,7 @@ resource foundry 'Microsoft.CognitiveServices/accounts@2025-06-01' = {
 
 // Serialize writes to child deployments on the same account.
 @batchSize(1)
-resource deployments 'Microsoft.CognitiveServices/accounts/deployments@2025-06-01' = [for model in requestedModels: {
+resource deployments 'Microsoft.CognitiveServices/accounts/deployments@2025-06-01' = [for model in models: {
   parent: foundry
   name: model.alias
   sku: {
@@ -155,5 +143,5 @@ resource clientVnet 'Microsoft.Network/virtualNetworks@2025-01-01' = {
 output foundryResourceName string = foundry.name
 output openAiV1BaseUrl string = 'https://${foundry.name}.openai.azure.com/openai/v1'
 output allowedPublicIp string = allowedPublicIp
-output deploymentNames object = toObject(requestedModels, model => model.alias, model => model.alias)
+output deploymentNames object = toObject(models, model => model.alias, model => model.alias)
 output nsgResourceId string = clientNsg.id

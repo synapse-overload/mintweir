@@ -16,8 +16,8 @@ from typing import Any
 from mintweir.proxy.address import HOST, base_url, launch_port
 from mintweir.proxy.check import check_models
 from mintweir.proxy.clients.configure import key_argv
-from mintweir.proxy.clients.copilot import provider_entries
-from mintweir.proxy.config import models_for, prepare_proxy, write_config
+from mintweir.proxy.clients.copilot import provider_entries, warn_about_unknown
+from mintweir.proxy.config import prepare_proxy, served_models, write_config
 from mintweir.proxy.credentials import proxy_key
 from mintweir.proxy.process import (
     clean_exit_on_sigterm,
@@ -65,7 +65,8 @@ def launch(options: LaunchOptions) -> int:
 
     # Fail on bad credentials or a busy port before creating anything.
     config, proxy_environment = prepare_proxy(options.credentials)
-    models_by_alias = models_for(config)
+    models_by_alias = served_models(config, proxy_environment["FOUNDRY_BASE_URL"])
+    warn_about_unknown(models_by_alias)
     port = launch_port(options.port)
 
     home.mkdir(mode=0o700, parents=True, exist_ok=True)

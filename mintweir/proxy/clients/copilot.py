@@ -6,17 +6,18 @@ import os
 from pathlib import Path
 import re
 import shlex
+import sys
 from typing import Any
 
 from mintweir.proxy.address import HOST
-from mintweir.shared.models import model_limits
+from mintweir.shared.models import Capabilities, ServedModel
 from mintweir.shared.private_files import atomic_write
 
 PROVIDER = "litellm"
 
 
-# What a Copilot model entry says the model can do. Entries written before a
-# profile was known lack these fields; see ``_add_entries``.
+# What a Copilot model entry says the model can do. Entries written before this
+# was detected lack some of it; see ``_complete``.
 CAPABILITY_FIELDS = ("maxPromptTokens", "maxOutputTokens", "capabilities")
 
 
@@ -27,27 +28,44 @@ def providers_path() -> Path:
     return Path(override or Path(home) / "providers.json").expanduser()
 
 
-def _capability_fields(model: str) -> dict[str, Any]:
-    """What Copilot should know about a model of the user's or the built-in list.
+def _capability_fields(known: Capabilities) -> dict[str, Any]:
+    """What Copilot should know about a model.
 
-    Any other model is left to Copilot's own defaults rather than guessed.
+    Anything unknown is left to Copilot's own defaults rather than guessed.
     """
-    limits = model_limits(model)
-    if limits is None:
-        return {}
-
     supports = {
-        "vision": True,
-        "toolCalls": True,
-        "thinking": True,
-        "reasoning_effort": limits["reasoning_efforts"],
+        "vision": known.vision,
+        "toolCalls": known.tool_calls,
+        "thinking": known.reasoning,
+        "reasoning_effort": list(known.reasoning_efforts or ()) or None,
     }
+    supports = {name: value for name, value in supports.items() if value is not None}
+
     values = (
-        limits["max_prompt_tokens"],
-        limits["max_output_tokens"],
-        {"supports": supports},
+        known.max_prompt_tokens,
+        known.max_output_tokens,
+        {"supports": supports} if supports else None,
     )
-    return dict(zip(CAPABILITY_FIELDS, values, strict=True))
+    fields = zip(CAPABILITY_FIELDS, values, strict=True)
+    return {name: value for name, value in fields if value is not None}
+
+
+def warn_about_unknown(models_by_alias: dict[str, ServedModel]) -> None:
+    """Say which models Copilot will treat with its own defaults."""
+    unknown = [
+        alias
+        for alias, model in models_by_alias.items()
+        if model.capabilities.max_prompt_tokens is None
+        or model.capabilities.reasoning_efforts is None
+    ]
+    if unknown:
+        print(
+            "Warning: the token limits or effort levels of these deployments are "
+            f"unknown, so Copilot uses its defaults: {', '.join(unknown)}. "
+            "'mintweir sync-deployments' detects them, or says why it cannot; "
+            "then run this command again.",
+            file=sys.stderr,
+        )
 
 
 def key_command(key: list[str]) -> str:
@@ -56,7 +74,7 @@ def key_command(key: list[str]) -> str:
 
 
 def provider_entries(
-    url: str, key: list[str], models_by_alias: dict[str, str]
+    url: str, key: list[str], models_by_alias: dict[str, ServedModel]
 ) -> tuple[dict[str, str], list[dict[str, Any]]]:
     """Build the provider and model entries Copilot needs for this proxy."""
     provider = {
@@ -73,9 +91,9 @@ def provider_entries(
             "id": alias,
             "provider": PROVIDER,
             "wireModel": alias,
-            "modelId": model,
-            "name": f"{model} (Foundry: {alias})",
-            **_capability_fields(model),
+            "modelId": model.name,
+            "name": f"{model.name} (Foundry: {alias})",
+            **_capability_fields(model.capabilities),
         }
         models.append(entry)
 
@@ -181,11 +199,21 @@ def _add_entries(
                 "Resolve it or choose --providers-file; nothing was written."
             )
 
-        for key in CAPABILITY_FIELDS:
-            if key in addition and key not in matches[0]:
-                matches[0][key] = addition[key]
-                changed = True
+        known = {key: addition[key] for key in CAPABILITY_FIELDS if key in addition}
+        changed |= _complete(matches[0], known)
 
+    return changed
+
+
+def _complete(entry: dict[str, Any], known: dict[str, Any]) -> bool:
+    """Add what an entry does not say yet, also inside its objects."""
+    changed = False
+    for key, value in known.items():
+        if key not in entry:
+            entry[key] = value
+            changed = True
+        elif isinstance(value, dict) and isinstance(entry[key], dict):
+            changed |= _complete(entry[key], value)
     return changed
 
 

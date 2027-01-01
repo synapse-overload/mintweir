@@ -35,7 +35,7 @@ from mintweir.proxy.server import main
 from mintweir.proxy.server import main as server_main
 from mintweir.shared import paths, private_files, settings, upstream_credentials
 from mintweir.shared import snapshot as deployment_snapshot
-from mintweir.shared.models import pinned_models
+from mintweir.shared.models import Capabilities, ServedModel
 
 
 def deployment(
@@ -52,6 +52,9 @@ def deployment(
             "rateLimits": rules,
         },
     }
+
+
+CAPABILITIES = Capabilities(922000, 128000, True, True, True, ("low", "max"))
 
 
 class Reply(BytesIO):
@@ -182,17 +185,21 @@ class ProxyTests(unittest.TestCase):
         os.environ.pop(upstream_credentials.BASE_VAR, None)
         os.environ.pop(upstream_credentials.KEY_VAR, None)
 
-    def seed_catalog(self, *items, endpoint="https://test.example/openai/v1"):
+    def seed_catalog(
+        self,
+        *items,
+        endpoint="https://test.example/openai/v1",
+        known: Capabilities | None = None,
+    ):
         credentials = self.directory / "foundry.json"
         credentials.write_text(
             json.dumps({"endpoint": endpoint, "api_key": "test"}), encoding="utf-8"
         )
-        deployment_snapshot.save_snapshot(
-            self.directory,
-            endpoint,
-            "account",
-            deployment_snapshot.normalize_deployments(list(items)),
-        )
+        rows = deployment_snapshot.normalize_deployments(list(items))
+        if known is not None:
+            for row in rows.values():
+                row["capabilities"] = known.document()
+        deployment_snapshot.save_snapshot(self.directory, endpoint, "account", rows)
         return credentials
 
     def test_register_preserves_other_providers_and_is_repeatable(self):
@@ -315,7 +322,7 @@ class ProxyTests(unittest.TestCase):
 
         self.assertEqual(start.call_args.args[0].port, 32767)
         self.assertEqual(self.registered_url(path), address.base_url(32767))
-        self.assertNotIn("Warning", self.stderr.getvalue())
+        self.assertNotIn("port", self.stderr.getvalue())
 
     def test_a_port_given_for_another_proxy_is_not_saved(self):
         self.seed_catalog(deployment("astra"))
@@ -325,81 +332,87 @@ class ProxyTests(unittest.TestCase):
         self.assertEqual(proxy_cli.main(arguments), 0)
 
         self.assertFalse(settings.has_port())
-        self.assertNotIn("Warning", self.stderr.getvalue())
+        self.assertNotIn("port", self.stderr.getvalue())
 
-    def test_provider_models_advertise_known_responses_capabilities(self):
+    def test_provider_models_advertise_only_what_was_detected(self):
         provider, models = client_copilot.provider_entries(
             address.base_url(4000),
             key_argv(self.key),
             {
-                "sol": "gpt-6.2-sol",
-                "terra": "GPT-6.1-Terra",  # Azure's spelling may differ in case.
-                "other": "gpt-test",
+                "sol": ServedModel("gpt-6.2-sol", CAPABILITIES),
+                "text": ServedModel(
+                    "gpt-text", Capabilities(vision=False, reasoning_efforts=())
+                ),
+                "other": ServedModel("gpt-test"),
             },
         )
 
         self.assertEqual(provider["wireApi"], "responses")
 
-        for model in models[:2]:
-            self.assertEqual(model["maxPromptTokens"], 922000)
-            self.assertEqual(model["maxOutputTokens"], 128000)
-            self.assertTrue(model["capabilities"]["supports"]["vision"])
-            self.assertTrue(model["capabilities"]["supports"]["toolCalls"])
-            self.assertTrue(model["capabilities"]["supports"]["thinking"])
-
+        sol, text, other = models
+        self.assertEqual(sol["maxPromptTokens"], 922000)
+        self.assertEqual(sol["maxOutputTokens"], 128000)
         self.assertEqual(
-            models[0]["capabilities"]["supports"]["reasoning_effort"],
-            ["low", "medium", "high", "xhigh", "max"],
+            sol["capabilities"]["supports"],
+            {
+                "vision": True,
+                "toolCalls": True,
+                "thinking": True,
+                "reasoning_effort": ["low", "max"],
+            },
         )
-        self.assertEqual(
-            models[1]["capabilities"]["supports"]["reasoning_effort"],
-            ["none", "low", "medium", "high", "xhigh", "max"],
-        )
-        self.assertNotIn("capabilities", models[2])
+        self.assertEqual(text["capabilities"], {"supports": {"vision": False}})
+        self.assertNotIn("maxPromptTokens", text)
+        self.assertTrue(other.keys().isdisjoint(client_copilot.CAPABILITY_FIELDS))
 
-    def test_every_model_this_project_deploys_has_a_capability_profile(self):
-        pinned = {model["alias"]: model["name"] for model in pinned_models()}
-        _, models = client_copilot.provider_entries("", [], pinned)
-
-        self.assertEqual([model["id"] for model in models], list(pinned))
-        for model in models:
-            with self.subTest(model["modelId"]):
-                for field in client_copilot.CAPABILITY_FIELDS:
-                    self.assertTrue(model[field])
-                efforts = model["capabilities"]["supports"]["reasoning_effort"]
-                self.assertIn("medium", efforts)
-
-    def test_configure_uses_the_limits_of_the_users_model_list(self):
-        self.seed_catalog(deployment("mine", model="gpt-test"))
+    def test_configure_says_which_models_are_unknown_until_a_sync_detects_them(self):
         path = self.directory / "providers.json"
-        entry = {"alias": "mine", "name": "gpt-test", "version": "1"}
-        limits = {
-            "max_prompt_tokens": 1000,
-            "max_output_tokens": 100,
-            "reasoning_efforts": ["low"],
-        }
-        user_models = paths.user_models()
-        user_models.write_text(json.dumps([entry | limits]), encoding="utf-8")
-
         arguments = ["configure", "--providers-file", str(path), "--port", "4000"]
+
+        # A snapshot of an earlier version, which did not detect anything.
+        self.seed_catalog(deployment("mine"))
         self.assertEqual(proxy_cli.main(arguments), 0, self.stderr.getvalue())
+        self.assertIn("unknown, so Copilot uses its defaults: mine.", self.warnings())
+
+        self.seed_catalog(deployment("mine"), known=CAPABILITIES)
+        self.assertEqual(proxy_cli.main(arguments), 0, self.stderr.getvalue())
+        self.assertNotIn("unknown", self.warnings())
 
         (model,) = json.loads(path.read_text(encoding="utf-8"))["models"]
-        self.assertEqual(model["maxPromptTokens"], 1000)
-        self.assertEqual(model["capabilities"]["supports"]["reasoning_effort"], ["low"])
+        self.assertEqual(model["maxPromptTokens"], 922000)
 
-        # A mistake in the list is reported, and nothing is written.
-        path.unlink()
-        user_models.write_text("[{", encoding="utf-8")
+    def test_configure_adds_effort_levels_that_were_detected_later(self):
+        path = self.directory / "providers.json"
+        limits = Capabilities(922000, 128000, vision=True)
+        self.seed_catalog(deployment("mine"), known=limits)
+        configure(ConfigureOptions(4000, providers_file=path))
 
-        self.assertEqual(proxy_cli.main(arguments), 1)
-        self.assertIn(str(user_models), self.stderr.getvalue())
-        self.assertFalse(path.exists())
+        self.seed_catalog(deployment("mine"), known=CAPABILITIES)
+        configure(ConfigureOptions(4000, providers_file=path))
+
+        (model,) = json.loads(path.read_text(encoding="utf-8"))["models"]
+        supports = model["capabilities"]["supports"]
+        self.assertEqual(supports["reasoning_effort"], ["low", "max"])
+
+    def test_malformed_capabilities_make_the_snapshot_invalid(self):
+        with patch.object(Capabilities, "document", return_value={"vision": "yes"}):
+            self.seed_catalog(deployment("mine"), known=CAPABILITIES)
+
+        self.assertEqual(proxy_cli.main(["configure", "--port", "4000"]), 1)
+        self.assertIn("rerun 'mintweir sync-deployments'", self.stderr.getvalue())
+
+    def warnings(self):
+        """Return what was written to stderr since the last call."""
+        text = self.stderr.getvalue()
+        self.stderr.seek(0)
+        self.stderr.truncate()
+        return " ".join(text.split())
 
     def test_configure_completes_an_entry_written_without_capabilities(self):
         self.seed_catalog(
             deployment("astra", model="gpt-6.2-astra"),
             deployment("sol", model="gpt-6.2-sol"),
+            known=CAPABILITIES,
         )
         path = self.directory / "providers.json"
         configure(ConfigureOptions(4000, providers_file=path))
@@ -576,6 +589,34 @@ class ProxyTests(unittest.TestCase):
             self.assertIsNone(entry["upgrade"])
         self.assertEqual(entries[2]["supported_reasoning_levels"], [])
         self.assertIn("basic settings for unknown", self.stderr.getvalue())
+
+    @patch.object(codex, "_bundled_models", return_value={})
+    def test_codex_gets_what_was_detected_for_a_model_it_does_not_know(self, _):
+        _profile, catalog = self.codex_files()
+        for known, expected in (
+            (CAPABILITIES, (["low", "max"], "low", 922000, ["text", "image"])),
+            (
+                Capabilities(vision=False, reasoning_efforts=("low", "medium")),
+                (["low", "medium"], "medium", None, ["text"]),
+            ),
+            (Capabilities(), ([], None, None, None)),
+        ):
+            self.seed_catalog(deployment("astra"), known=known)
+            with self.subTest(known):
+                configure(ConfigureOptions(4000, client="codex"))
+
+                text = catalog.read_text(encoding="utf-8")
+                (entry,) = json.loads(text)["models"]
+                levels = entry["supported_reasoning_levels"]
+                self.assertEqual(
+                    (
+                        [level["effort"] for level in levels],
+                        entry.get("default_reasoning_level"),
+                        entry.get("context_window"),
+                        entry.get("input_modalities"),
+                    ),
+                    expected,
+                )
 
     @patch.object(codex, "_bundled_models", return_value={})
     def test_codex_refresh_preserves_a_live_default_and_removes_retired_routes(self, _):
@@ -915,6 +956,7 @@ class ProxyTests(unittest.TestCase):
 
         self.assertEqual(result, 17)
         self.assertEqual(events, ["ready", "copilot", "stop"])
+        self.assertIn("Copilot uses its defaults: ", self.warnings())
         self.assertEqual(list(home.iterdir()), [])
         self.assertEqual(os.environ["COPILOT_PROVIDERS_CONFIG"], "unrelated.json")
 
@@ -1309,7 +1351,9 @@ class ProxyTests(unittest.TestCase):
                 ),
             ):
                 self.assertEqual(proxy_credentials.azure_credentials()[0], endpoint)
-                self.assertEqual(proxy_config.catalog(), {"astra": "gpt-test"})
+                self.assertEqual(
+                    proxy_config.catalog(), {"astra": ServedModel("gpt-test")}
+                )
                 self.assertEqual(
                     deployment_snapshot.snapshot_path(self.directory, configured),
                     deployment_snapshot.snapshot_path(self.directory, endpoint),

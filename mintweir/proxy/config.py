@@ -12,6 +12,7 @@ import yaml
 from mintweir.proxy.credentials import azure_credentials
 from mintweir.proxy.server.admission import deployment_overrides, settings_for
 from mintweir.shared import paths, settings
+from mintweir.shared.models import Capabilities, ServedModel
 from mintweir.shared.snapshot import (
     LIMITS,
     MODEL_NAME,
@@ -232,15 +233,7 @@ def _route(row: Row, caps: dict[str, int], notes: list[str]) -> dict[str, Any]:
     }
 
 
-def models_for(config: dict[str, Any]) -> dict[str, str]:
-    """Map each route name to the Azure model behind it."""
-    return {
-        entry["model_name"]: entry["model_info"]["base_model"].removeprefix("azure/")
-        for entry in config["model_list"]
-    }
-
-
-def catalog(credentials: Path | None = None) -> dict[str, str]:
+def catalog(credentials: Path | None = None) -> dict[str, ServedModel]:
     """Return the routes the proxy would serve for these credentials."""
     try:
         endpoint, _ = azure_credentials(credentials)
@@ -249,7 +242,22 @@ def catalog(credentials: Path | None = None) -> dict[str, str]:
         endpoint = settings.saved_endpoint()
 
     config, _ = effective_config(paths.POLICY, paths.state_root(), endpoint)
-    return models_for(config)
+    return served_models(config, endpoint)
+
+
+def served_models(config: dict[str, Any], endpoint: str) -> dict[str, ServedModel]:
+    """Return the model behind each route, with what the last sync detected."""
+    snapshot = load_snapshot(paths.state_root(), endpoint) or {"deployments": {}}
+
+    models = {}
+    for entry in config["model_list"]:
+        name = entry["model_name"]
+        row = snapshot["deployments"].get(name.casefold(), {})
+        models[name] = ServedModel(
+            entry["model_info"]["base_model"].removeprefix("azure/"),
+            Capabilities.read(row.get("capabilities", {})),
+        )
+    return models
 
 
 def prepare_proxy(

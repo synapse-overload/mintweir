@@ -20,7 +20,6 @@ from enum import Enum
 from typing import override
 
 from mintweir.foundry.azure import AzureError, ErrorEntry, FoundryError
-from mintweir.shared import paths
 
 
 class Reason(Enum):
@@ -103,8 +102,7 @@ HANDLERS = (
     ),
 )
 
-# What to do about each reason. ``{where}`` names the region, if it is known, and
-# ``{models}`` is the path of the user's own model list.
+# What to do about each reason. ``{where}`` names the region, if it is known.
 ADVICE = {
     Reason.EXHAUSTED_QUOTA: (
         "Free quota by lowering the capacity of other deployments, or request an "
@@ -113,8 +111,8 @@ ADVICE = {
         "shows the unallocated quota."
     ),
     Reason.NO_CAPACITY: (
-        "Deploy in another region with --location, or list another model or "
-        "version in {models}. 'mintweir models' shows what each region offers."
+        "Deploy in another region with --location, or another model or version "
+        "with --model. 'mintweir models' shows what each region offers."
     ),
     Reason.INVALID_SIZING: (
         "Use a capacity inside the model's allowed minimum, maximum and step. "
@@ -149,8 +147,7 @@ def recovery_steps(found: Iterable[Finding], region: str | None) -> list[str]:
     """One line of advice per distinct reason, in the order first seen."""
     where = f" for {region}" if region else ""
     reasons = dict.fromkeys(finding.reason for finding in found)
-    models = paths.user_models()
-    return [ADVICE[reason].format(where=where, models=models) for reason in reasons]
+    return [ADVICE[reason].format(where=where) for reason in reasons]
 
 
 def describe(error: BaseException) -> str | None:

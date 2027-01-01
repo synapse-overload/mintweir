@@ -15,7 +15,7 @@ import yaml
 from mintweir.cli import foundry as foundry_cli
 from mintweir.foundry import account as foundry_account
 from mintweir.foundry import azure as transport
-from mintweir.foundry import capacity, keys, quotas
+from mintweir.foundry import capabilities, capacity, keys, quotas
 from mintweir.foundry import deploy as foundry_deploy
 from mintweir.foundry.azure import FoundryError
 from mintweir.shared import paths, private_files
@@ -47,6 +47,13 @@ def page(*values):
     """One page of an Azure collection."""
     return {"value": list(values)}
 
+
+MODELS = [
+    {"alias": "luna", "name": "gpt-6-luna", "version": "2026-09-22"},
+    {"alias": "astra", "name": "gpt-6.2-astra", "version": "2026-11-17"},
+    {"alias": "sol", "name": "gpt-6.2-sol", "version": "2026-11-17"},
+    {"alias": "terra", "name": "gpt-6.1-terra", "version": "2026-10-26"},
+]
 
 # Replies to the requests that a deploy makes.
 FOUND = None
@@ -147,8 +154,10 @@ class MaxQuotaAzure:
             case "PUT", "rg":
                 return None
             case "PUT", name if name.startswith("foundry-"):
-                capacities = body["properties"]["parameters"]["modelCapacities"]
-                self.submitted_capacities = capacities["value"]
+                models = body["properties"]["parameters"]["models"]["value"]
+                self.submitted_capacities = {
+                    model["alias"]: model["capacity"] for model in models
+                }
                 return ACCEPTED
             case "GET", name if name.startswith("foundry-"):
                 return SUCCEEDED
@@ -182,6 +191,10 @@ class FoundryTests(unittest.TestCase):
         )
         self.path = foundry_account.credentials_path()
         self.path.parent.mkdir()
+        # Detection has tests of its own; here it finds nothing.
+        self.detect = self.enterContext(
+            mock.patch.object(capabilities, "detect", return_value=[])
+        )
         self.register = self.enterContext(
             mock.patch.object(foundry_deploy, "register_providers")
         )
@@ -234,6 +247,8 @@ class FoundryTests(unittest.TestCase):
                     "8.8.8.8",
                     "--capacity",
                     "12",
+                    "--model",
+                    "luna=gpt-6-luna@2026-09-22",
                 ]
             )
 
@@ -254,7 +269,14 @@ class FoundryTests(unittest.TestCase):
                 "foundryName": "my-foundry",
                 "allowedPublicIp": "8.8.8.8",
                 "location": "francecentral",
-                "modelCapacity": 12,
+                "models": [
+                    {
+                        "alias": "luna",
+                        "name": "gpt-6-luna",
+                        "version": "2026-09-22",
+                        "capacity": 12,
+                    }
+                ],
             },
         )
 
@@ -269,12 +291,12 @@ class FoundryTests(unittest.TestCase):
 
         self.assertEqual(status, 0, output)
         self.assertEqual(sent(az)[:2], [("HEAD", "rg"), ("GET", "my-foundry")])
-        self.assertEqual(parameters(az)["modelCapacity"], 0)
+        self.assertEqual(parameters(az)["models"], [])
         self.assertEqual(submitted(az)["mode"], "Incremental")
         self.assertIn("resources", submitted(az)["template"])
 
     def test_the_compiled_template_matches_its_sources(self):
-        """Catch an edit to the Bicep file or the models without a new build.
+        """Catch an edit to the Bicep file without a new build.
 
         CI also compiles the template; this needs no compiler.
         """
@@ -284,16 +306,6 @@ class FoundryTests(unittest.TestCase):
         declared = re.findall(r"^param (\w+) ", source, re.M)
         self.assertEqual(list(template["parameters"]), declared)
 
-        models = json.loads(paths.MODELS.read_bytes())
-        self.assertEqual(template["variables"][foundry_deploy.MODELS_VARIABLE], models)
-
-    def write_models(self, content):
-        """Save the user's own model list."""
-        path = paths.user_models()
-        path.parent.mkdir(exist_ok=True)
-        path.write_text(content, encoding="utf-8")
-        return path
-
     def deploy(self, *flags, replies=(MISSING, None, ACCEPTED, SUCCEEDED)):
         flags = ("deploy", *ACCOUNT, "--public-ip", "8.8.8.8", *flags)
 
@@ -301,42 +313,76 @@ class FoundryTests(unittest.TestCase):
             status, output = self.cli(*flags)
         return status, output, azure
 
-    def test_the_users_list_replaces_the_built_in_one_until_it_is_deleted(self):
-        mine = [{"alias": "mine", "name": "gpt-test", "version": "2026-01-01"}]
-        path = self.write_models(json.dumps(mine))
+    def test_models_get_azures_default_version_unless_another_is_given(self):
+        def entry(name, version, **more):
+            model = {"format": "OpenAI", "name": name, "version": version}
+            return {"kind": "AIServices", "model": model | more}
 
-        status, output, azure = self.deploy("--capacity", "5")
-
-        self.assertEqual(status, 0, output)
-        self.assertIn(f"Model list (your own): {path}", output)
-        variables = submitted(azure)["template"]["variables"]
-        self.assertEqual(variables[foundry_deploy.MODELS_VARIABLE], mine)
-
-        path.unlink()
-        status, output, azure = self.deploy("--capacity", "5")
-
-        self.assertEqual(status, 0, output)
-        self.assertIn(f"Model list (built-in): {paths.MODELS}", output)
-        variables = submitted(azure)["template"]["variables"]
-        self.assertEqual(
-            variables[foundry_deploy.MODELS_VARIABLE],
-            json.loads(paths.MODELS.read_bytes()),
+        catalog = page(
+            entry("gpt-test", "1"),
+            entry("GPT-Test", "2", isDefaultVersion=True),
         )
+        flags = ("--capacity", "5", "--model", "mine=gpt-test", "--model", "gpt-b@7")
+        replies = (catalog, MISSING, None, ACCEPTED, SUCCEEDED)
 
-    def test_a_deploy_without_models_does_not_mention_a_list(self):
-        _, output, _ = self.deploy()
+        status, output, azure = self.deploy(*flags, replies=replies)
 
-        self.assertNotIn("Model list", output)
+        self.assertEqual(status, 0, output)
+        self.assertEqual(
+            parameters(azure)["models"],
+            [
+                {"alias": "mine", "name": "gpt-test", "version": "2", "capacity": 5},
+                {"alias": "gpt-b", "name": "gpt-b", "version": "7", "capacity": 5},
+            ],
+        )
+        self.assertIn("Model mine: gpt-test 2", output)
 
-    def test_a_broken_model_list_stops_before_anything_is_recorded(self):
-        path = self.write_models("[{")
+    def test_an_unknown_model_stops_before_anything_is_recorded(self):
+        flags = ("--max-quota", "--model", "gpt-nope")
 
-        status, output, azure = self.deploy()
+        status, output, azure = self.deploy(*flags, replies=[page()])
 
         self.assertEqual(status, 1)
-        self.assertIn(f"{path} is not valid JSON", output)
-        azure.assert_not_called()
+        self.assertIn("lists no such model in francecentral: gpt-nope", output)
+        self.assertEqual(azure.call_count, 1)
         self.assertFalse((self.root / ".local" / "foundry-firewall").exists())
+
+    def test_max_quota_skips_a_model_that_the_region_does_not_know(self):
+        azure = MaxQuotaAzure(MODELS)
+        flags = ("--max-quota", "--model", "gpt-nope", "--model", "luna=gpt-6-luna")
+        azure.catalog[0]["model"]["isDefaultVersion"] = True
+
+        status, output, _ = self.deploy(*flags, replies=azure)
+
+        self.assertEqual(status, 0, output)
+        self.assertIn("Skipping gpt-nope: Azure lists no such model", output)
+        self.assertEqual(azure.submitted_capacities, {"luna": 70})
+
+        # A fixed capacity is a promise for each model, so it stops.
+        fixed = ("--capacity", "5", *flags[1:])
+        status, output, az = self.deploy(*fixed, replies=azure)
+
+        self.assertEqual(status, 1)
+        self.assertIn("lists no such model in francecentral: gpt-nope", output)
+        self.assertEqual(az.call_count, 1)
+
+    def test_detection_uses_the_key_of_the_same_endpoint_also_from_a_script(self):
+        script = self.path.with_name("foundry.env.sh")
+        host = "https://my-foundry.openai.azure.com"
+        for saved, expected in ((host, "legacy"), ("https://x.example", None)):
+            script.write_text(
+                f"export AZURE_OPENAI_BASE_URL={saved}\n"
+                "export AZURE_OPENAI_API_KEY=legacy\n"
+            )
+            with (
+                self.subTest(saved),
+                mock.patch.object(
+                    transport, "request", side_effect=[account(), page()]
+                ),
+            ):
+                status, output = self.cli("sync-deployments", *ACCOUNT)
+                self.assertEqual(status, 0, output)
+                self.assertEqual(self.detect.call_args.args[2], expected)
 
     def test_a_subscription_name_must_match_exactly_one(self):
         named = {"displayName": "Dev", "subscriptionId": SUB}
@@ -374,8 +420,10 @@ class FoundryTests(unittest.TestCase):
         self.assertNotIn("SECRET", output)
 
     def test_max_quota_preflights_all_models_and_passes_individual_capacities(self):
-        azure = MaxQuotaAzure(json.loads(paths.MODELS.read_bytes()))
-        flags = (*ACCOUNT, "--public-ip", "8.8.8.8", "--max-quota")
+        azure = MaxQuotaAzure(MODELS)
+        flags = [*ACCOUNT, "--public-ip", "8.8.8.8", "--max-quota"]
+        for model in MODELS:
+            flags += ["--model", "{alias}={name}@{version}".format(**model)]
 
         with mock.patch.object(transport, "request", side_effect=azure) as az:
             status, output = self.cli("deploy", *flags)
@@ -411,17 +459,17 @@ class FoundryTests(unittest.TestCase):
 
     def test_max_quota_does_not_resize_existing_aliases(self):
         # Azure treats names that differ only in case as the same.
-        self.write_models('[{"alias": "Astra", "name": "gpt-x", "version": "1"}]')
-
         status, output, az = self.deploy(
             "--max-quota",
+            "--model",
+            "Astra=gpt-x@1",
             "--allow-existing-account",
             replies=[FOUND, account(), page({"name": "ASTRA"})],
         )
 
         self.assertEqual(status, 1, output)
         self.assertIn("will not resize existing aliases: Astra", output)
-        self.assertIn(str(paths.user_models()), output)
+        self.assertIn("--model ALIAS=NAME", output)
         self.assertEqual(az.call_count, 3)
 
     def test_render_config_exports_yaml_from_explicit_account_without_keys(self):
@@ -496,6 +544,8 @@ class FoundryTests(unittest.TestCase):
         self.assertIn("RPM not reported", output)
         self.assertIn("extra: test-model", output)
         self.assertNotIn(KEYS["key1"], output)
+        # The saved key belongs to another endpoint, so it is not used for this one.
+        self.assertIsNone(self.detect.call_args.args[2])
 
         path = snapshot_path(self.root, endpoint)
         snapshot = path.read_bytes()
@@ -1164,7 +1214,7 @@ class DiagnosticsTests(unittest.TestCase):
             }
         }
 
-        status, output = self.deploy(document, "--capacity", "7")
+        status, output = self.deploy(document, "--capacity", "7", "--model", "gpt-a@1")
 
         self.assertEqual(status, 1)
         self.assertIn("InvalidResourceProperties (capacity not allowed)", output)
@@ -1292,7 +1342,7 @@ class PreflightDiagnosticsTests(unittest.TestCase):
 
     @override
     def setUp(self):
-        self.models = json.loads(paths.MODELS.read_bytes())
+        self.models = MODELS
         self.azure = MaxQuotaAzure(self.models)
 
     def preflight(self, azure=None, *, only=None):
@@ -1335,7 +1385,7 @@ class PreflightDiagnosticsTests(unittest.TestCase):
 
         message = self.assert_skipped("astra", "no Azure-reported regional capacity")
 
-        self.assertIn(f"in {paths.user_models()}", message)
+        self.assertIn("version with --model", message)
         self.assertIn("another region with --location", message)
         self.assertNotIn("Management center", message)
 

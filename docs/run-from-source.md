@@ -24,9 +24,6 @@ What differs from an installed package:
   in `.local`. Keep the checkout somewhere only trusted users can write. If you move it, remove the
   old `litellm` provider entries and rerun `configure`, so that the path of the key is correct.
 - **Settings:** edit `mintweir/data/litellm.policy.yaml` in the checkout.
-- **Models to deploy:** copy `mintweir/data/foundry-models.json` to `.local` in the checkout, creating
-  that directory if needed, and
-  [edit the copy](../README.md#choose-which-models-to-deploy).
 
 ## Start Copilot with a temporary proxy
 
@@ -57,5 +54,17 @@ az group create --subscription SUB --name RG --location francecentral
 az deployment group create --subscription SUB --resource-group RG --mode Incremental --template-file mintweir/data/main.bicep --parameters foundryName=ACCOUNT allowedPublicIp=IP location=francecentral
 ```
 
-Set `modelCapacity=N`, or the per-alias `modelCapacities` object in a parameters file, to include
-models.
+To include models, save them as `models.json` and add `@models.json` after the other parameters. The
+capacity is in the units that `mintweir models` shows:
+
+```json
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "models": {
+      "value": [{"alias": "luna", "name": "gpt-6-luna", "version": "2026-09-22", "capacity": 10}]
+    }
+  }
+}
+```

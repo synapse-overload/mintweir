@@ -2,7 +2,6 @@
 
 import contextlib
 from io import StringIO
-import json
 import os
 from pathlib import Path
 import stat
@@ -21,18 +20,10 @@ class BundledFileTests(unittest.TestCase):
     def test_files_ship_inside_the_package(self):
         package = Path(paths.__file__).resolve().parents[1]
 
-        for path in (paths.TEMPLATE, paths.MODELS, paths.POLICY):
+        for path in (paths.TEMPLATE, paths.POLICY):
             with self.subTest(path.name):
                 self.assertTrue(path.is_file())
                 self.assertTrue(path.is_relative_to(package))
-
-    def test_bicep_finds_the_models_in_its_own_directory(self):
-        source = paths.MODELS.with_name("main.bicep")
-        self.assertIn(
-            f"loadJsonContent('{paths.MODELS.name}')",
-            source.read_text(encoding="utf-8"),
-        )
-        self.assertTrue(json.loads(paths.MODELS.read_text(encoding="utf-8")))
 
 
 class InstalledCopyTests(unittest.TestCase):

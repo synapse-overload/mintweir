@@ -21,7 +21,7 @@ from prompt_toolkit.styles import default_ui_style, merge_styles
 from mintweir.cli import foundry as foundry_cli
 from mintweir.cli import proxy as proxy_cli
 from mintweir.foundry import account as foundry_account
-from mintweir.foundry import azure
+from mintweir.foundry import azure, capabilities
 from mintweir.foundry import firewall as foundry_firewall
 from mintweir.foundry import login as foundry_login
 from mintweir.foundry.azure import FoundryError
@@ -34,6 +34,7 @@ from mintweir.setup import command, screens
 from mintweir.setup.plan import Plan
 from mintweir.shared import paths, settings
 from mintweir.shared import snapshot as deployment_snapshot
+from mintweir.shared.upstream_credentials import responses_endpoint
 
 SUB = "12345678-1234-1234-1234-123456789abc"
 OTHER_SUB = "01234567-1234-1234-1234-123456789abc"
@@ -141,6 +142,13 @@ class SetupTestCase(unittest.TestCase):
         self.enterContext(
             mock.patch.object(azure, "egress_ip", side_effect=lambda value=None: MY_IP)
         )
+        # Detection has tests of its own; here it finds nothing.
+        self.detect = self.enterContext(
+            mock.patch.object(capabilities, "detect", return_value=[])
+        )
+        self.wait = self.enterContext(
+            mock.patch.object(capabilities, "wait_until_admitted")
+        )
         self.port = free_port()
 
     def cli(self, *args):
@@ -214,6 +222,33 @@ class FlagTests(SetupTestCase):
 
         self.assertEqual(status, 0, output)
         self.assertEqual(self.azure.rules, [{"value": "9.9.9.9"}, {"value": MY_IP}])
+
+    def test_models_are_asked_again_once_the_firewall_admits_this_machine(self):
+        def detect(deployments, endpoint, key, previous):
+            self.assertEqual(responses_endpoint(endpoint), ENDPOINT)
+            self.assertEqual(key, KEYS["key1"])
+            if {"value": MY_IP} not in self.azure.rules:
+                return ["refused by the firewall"]
+            deployments["astra"]["capabilities"] = {"reasoning_efforts": ["low", "max"]}
+            return ["something else"]
+
+        self.detect.side_effect = detect
+        status, output = self.cli(*self.flags("update"))
+
+        self.assertEqual(status, 0, output)
+        self.assertEqual(self.detect.call_count, 2)
+        self.wait.assert_called_once_with(mock.ANY, KEYS["key1"], "astra")
+        self.assertIn("  astra: effort low/max\n", output)
+        self.assertIn("Warning: something else", output)
+        # The first refusal was expected, so it is not worth a warning.
+        self.assertNotIn("refused by the firewall", output)
+
+        snapshot = deployment_snapshot.load_snapshot(self.state, ENDPOINT)
+        assert snapshot is not None
+        self.assertEqual(
+            snapshot["deployments"]["astra"]["capabilities"],
+            {"reasoning_efforts": ["low", "max"]},
+        )
 
     def test_an_earlier_address_can_be_replaced(self):
         status, output = self.cli(*self.flags("update"), "--old-ip", "9.9.9.9")
