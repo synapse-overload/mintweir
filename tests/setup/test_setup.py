@@ -229,7 +229,7 @@ class FlagTests(SetupTestCase):
             self.assertEqual(key, KEYS["key1"])
             if {"value": MY_IP} not in self.azure.rules:
                 return ["refused by the firewall"]
-            deployments["astra"]["capabilities"] = {"reasoning_efforts": ["low"]}
+            deployments["astra"]["capabilities"] = {"reasoning_efforts": ["low", "max"]}
             return ["something else"]
 
         self.detect.side_effect = detect
@@ -238,6 +238,7 @@ class FlagTests(SetupTestCase):
         self.assertEqual(status, 0, output)
         self.assertEqual(self.detect.call_count, 2)
         self.wait.assert_called_once_with(mock.ANY, KEYS["key1"], "astra")
+        self.assertIn("  astra: effort low/max\n", output)
         self.assertIn("Warning: something else", output)
         # The first refusal was expected, so it is not worth a warning.
         self.assertNotIn("refused by the firewall", output)
@@ -246,7 +247,7 @@ class FlagTests(SetupTestCase):
         assert snapshot is not None
         self.assertEqual(
             snapshot["deployments"]["astra"]["capabilities"],
-            {"reasoning_efforts": ["low"]},
+            {"reasoning_efforts": ["low", "max"]},
         )
 
     def test_an_earlier_address_can_be_replaced(self):

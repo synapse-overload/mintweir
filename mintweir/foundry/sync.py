@@ -106,6 +106,9 @@ def detect_again(endpoint: str, *, report: Callable[[str], None] = print) -> Non
         warnings = capabilities.detect(deployments, endpoint, key, deployments)
         snapshot.save_snapshot(root, endpoint, saved["account"], deployments)
 
+    for _, row in sorted(deployments.items()):
+        if efforts := _describe_efforts(row):
+            report(f"  {row['name']}: {efforts}")
     for warning in warnings:
         report(f"Warning: {warning}")
 
@@ -145,10 +148,16 @@ def _describe_deployment(row: dict[str, Any]) -> str:
         limits.append(
             f"prompt {found.max_prompt_tokens:,}, output {found.max_output_tokens:,}"
         )
-    if found.reasoning_efforts:
-        limits.append(f"effort {'/'.join(found.reasoning_efforts)}")
+    if efforts := _describe_efforts(row):
+        limits.append(efforts)
 
     return f"  {name}: {row['model']}{version}{sku}; {', '.join(limits)}"
+
+
+def _describe_efforts(row: dict[str, Any]) -> str | None:
+    """Return the effort levels of a deployment, or None if it has none."""
+    efforts = Capabilities.read(row.get("capabilities", {})).reasoning_efforts
+    return f"effort {'/'.join(efforts)}" if efforts else None
 
 
 def _changed_names(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
