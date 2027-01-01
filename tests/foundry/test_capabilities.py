@@ -169,13 +169,46 @@ class DetectionTests(unittest.TestCase):
         self.assertIn("no saved key", warning)
         self.assertEqual(self.asked, [])
 
-    def test_a_model_without_reasoning_is_not_asked(self):
-        self.summaries = [summary(modelCapabilities=["tool-calling"])]
+    def test_an_ability_that_the_catalog_leaves_out_is_unknown(self):
+        """The live entry of gpt-5-mini lacks tool calls, for example."""
+        self.summaries = [summary(modelCapabilities=["streaming"])]
 
+        (found,), _ = self.detect(row("astra"))
+
+        self.assertNotIn("tool_calls", found)
+        # The model knows better than the catalog.
+        self.assertIs(found["reasoning"], True)
+
+        self.answers = {"minimal": refusal("", code="unsupported_parameter")}
         (found,), warnings = self.detect(row("astra"))
 
-        self.assertIs(found["reasoning"], False)
-        self.assertEqual((self.asked, warnings), ([], []))
+        self.assertNotIn("reasoning", found)
+        self.assertEqual((found["reasoning_efforts"], warnings), ([], []))
+
+    def test_a_new_firewall_rule_gets_time_to_take_effect(self):
+        # Each case lists the answers and how often it waits for the next one.
+        refused = Undetected("there was no answer")
+        for answers, waits in (
+            ([LOW_TO_MAX], 0),
+            ([FIREWALL, FIREWALL, LOW_TO_MAX], 2),
+            ([FIREWALL, refused], 1),
+            ([FIREWALL] * 99, 12),
+        ):
+            clock = [0.0]
+
+            def sleep(seconds, clock=clock):
+                clock[0] += seconds
+
+            with (
+                self.subTest(waits=waits),
+                mock.patch.object(capabilities, "_post", side_effect=answers),
+                mock.patch.object(capabilities.time, "sleep", side_effect=sleep) as sl,
+                mock.patch.object(
+                    capabilities.time, "monotonic", side_effect=lambda c=clock: c[0]
+                ),
+            ):
+                capabilities.wait_until_admitted(ENDPOINT, KEY, "astra")
+                self.assertEqual(sl.call_count, waits)
 
     def test_an_unusable_catalog_leaves_the_rest(self):
         unusable: tuple[Any, ...] = (Undetected("there was no answer"), None, {})
@@ -183,7 +216,7 @@ class DetectionTests(unittest.TestCase):
             self.summaries = summaries
             with self.subTest(summaries):
                 (found,), (warning,) = self.detect(row("astra"))
-                self.assertEqual(list(found), ["reasoning_efforts"])
+                self.assertEqual(found.keys(), EFFORTS)
                 self.assertIn("public model catalog", warning)
 
     def test_only_the_exact_version_of_azures_own_model_counts(self):
@@ -198,7 +231,7 @@ class DetectionTests(unittest.TestCase):
 
         (first, second), warnings = self.detect(row("astra"), row("b", "gpt-b"))
 
-        self.assertEqual(first.keys(), {"vision", "tool_calls", "reasoning"} | EFFORTS)
+        self.assertEqual(first.keys(), {"vision", "tool_calls"} | EFFORTS)
         self.assertEqual(second.keys(), EFFORTS)
         self.assertEqual(len(warnings), 2)
 
@@ -221,7 +254,9 @@ class DetectionTests(unittest.TestCase):
         (found,), _ = self.detect(
             row("same"), previous=[row("same", capabilities=known)]
         )
-        self.assertEqual(found, known | {"reasoning_efforts": ["high"]})
+        self.assertEqual(
+            found, known | {"reasoning_efforts": ["high"], "reasoning": True}
+        )
 
     def test_deployments_that_cannot_be_served_are_left_alone(self):
         found, warnings = self.detect(row("embeddings", responses=False))
@@ -230,7 +265,7 @@ class DetectionTests(unittest.TestCase):
         self.assertEqual(self.catalog_requests, [])
 
 
-EFFORTS = {"reasoning_efforts"}
+EFFORTS = {"reasoning", "reasoning_efforts"}
 
 
 class RequestTests(unittest.TestCase):

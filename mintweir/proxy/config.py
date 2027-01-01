@@ -241,18 +241,23 @@ def catalog(credentials: Path | None = None) -> dict[str, ServedModel]:
         # A user of the shared proxy, who may not read the Azure key.
         endpoint = settings.saved_endpoint()
 
-    root = paths.state_root()
-    config, _ = effective_config(paths.POLICY, root, endpoint)
+    config, _ = effective_config(paths.POLICY, paths.state_root(), endpoint)
+    return served_models(config, endpoint)
 
-    snapshot = load_snapshot(root, endpoint) or {"deployments": {}}
-    rows = {row["name"]: row for row in snapshot["deployments"].values()}
 
-    return {
-        name: ServedModel(
-            rows[name]["model"], Capabilities.read(rows[name].get("capabilities", {}))
+def served_models(config: dict[str, Any], endpoint: str) -> dict[str, ServedModel]:
+    """Return the model behind each route, with what the last sync detected."""
+    snapshot = load_snapshot(paths.state_root(), endpoint) or {"deployments": {}}
+
+    models = {}
+    for entry in config["model_list"]:
+        name = entry["model_name"]
+        row = snapshot["deployments"].get(name.casefold(), {})
+        models[name] = ServedModel(
+            entry["model_info"]["base_model"].removeprefix("azure/"),
+            Capabilities.read(row.get("capabilities", {})),
         )
-        for name in (entry["model_name"] for entry in config["model_list"])
-    }
+    return models
 
 
 def prepare_proxy(

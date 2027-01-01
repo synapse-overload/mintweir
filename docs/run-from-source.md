@@ -54,5 +54,17 @@ az group create --subscription SUB --name RG --location francecentral
 az deployment group create --subscription SUB --resource-group RG --mode Incremental --template-file mintweir/data/main.bicep --parameters foundryName=ACCOUNT allowedPublicIp=IP location=francecentral
 ```
 
-Set `modelCapacity=N`, or the per-alias `modelCapacities` object in a parameters file, to include
-models.
+To include models, save them as `models.json` and add `@models.json` after the other parameters. The
+capacity is in the units that `mintweir models` shows:
+
+```json
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "models": {
+      "value": [{"alias": "luna", "name": "gpt-6-luna", "version": "2026-09-22", "capacity": 10}]
+    }
+  }
+}
+```

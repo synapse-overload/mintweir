@@ -87,7 +87,10 @@ def deploy(options: DeployOptions) -> None:
     register_providers(target.subscription)
     # Before the journal records a request, because a name may be wrong.
     models = with_versions(
-        target.subscription, options.location, options.requested_models()
+        target.subscription,
+        options.location,
+        options.requested_models(),
+        skip_unknown=options.max_quota,
     )
 
     journal = firewall.deployment(
@@ -147,9 +150,17 @@ def deploy(options: DeployOptions) -> None:
 
 
 def with_versions(
-    subscription: str, location: str, requested: list[RequestedModel]
+    subscription: str,
+    location: str,
+    requested: list[RequestedModel],
+    *,
+    skip_unknown: bool,
 ) -> list[dict[str, Any]]:
-    """Return the models with Azure's default version for those without one."""
+    """Return the models with Azure's default version for those without one.
+
+    With ``skip_unknown``, a model that the region does not offer is left out, as
+    the preflight of --max-quota does with one whose version was given.
+    """
     catalog = (
         foundry_capacity.regional_models(subscription, location)
         if any(model.version is None for model in requested)
@@ -164,12 +175,14 @@ def with_versions(
             continue
         models.append({"alias": model.alias, "name": model.name, "version": version})
 
-    if unknown:
+    if unknown and not (skip_unknown and models):
         raise FoundryError(
             f"Azure lists no such model in {location}: {', '.join(unknown)}. "
             "'mintweir models' shows what each region offers. "
             "No Azure resources were changed."
         )
+    for name in unknown:
+        print(f"Skipping {name}: Azure lists no such model in {location}", flush=True)
     for found in models:
         print("Model {alias}: {name} {version}".format(**found), flush=True)
     return models

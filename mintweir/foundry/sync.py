@@ -4,7 +4,7 @@ from collections.abc import Callable
 from typing import Any
 
 from mintweir.foundry import account as foundry_account
-from mintweir.foundry import capabilities
+from mintweir.foundry import capabilities, keys
 from mintweir.foundry.account import AccountSelection
 from mintweir.foundry.azure import FoundryError
 from mintweir.shared import paths, snapshot
@@ -80,20 +80,30 @@ def sync_deployments(
 def detect_again(endpoint: str, *, report: Callable[[str], None] = print) -> None:
     """Detect what the models can do, for the deployments of the last sync.
 
-    Setup syncs before it opens the account's firewall, which until then keeps the
-    models from answering.
+    Setup syncs before it opens the account's firewall, which until then, and for a
+    while after, keeps the models from answering.
     """
     root = paths.state_root()
     path = snapshot.snapshot_path(root, endpoint)
+    key = _saved_key(endpoint)
+
+    synced = snapshot.load_snapshot(root, endpoint) or {"deployments": {}}
+    usable = [
+        row["name"]
+        for row in synced["deployments"].values()
+        if not snapshot.unavailability(row)
+    ]
+    if not usable:
+        return
+    report("Asking the models what they can do; this can take two minutes...")
+    capabilities.wait_until_admitted(endpoint, key, usable[0])
 
     with exclusive_lock(path.with_suffix(".lock")):
         saved = snapshot.load_snapshot(root, endpoint)
         if saved is None:
             return
         deployments = saved["deployments"]
-        warnings = capabilities.detect(
-            deployments, endpoint, _saved_key(endpoint), deployments
-        )
+        warnings = capabilities.detect(deployments, endpoint, key, deployments)
         snapshot.save_snapshot(root, endpoint, saved["account"], deployments)
 
     for warning in warnings:
@@ -103,7 +113,9 @@ def detect_again(endpoint: str, *, report: Callable[[str], None] = print) -> Non
 def _saved_key(endpoint: str) -> str | None:
     """Return the saved key if it belongs to this endpoint."""
     try:
-        saved = foundry_account.read_json_credentials() or {}
+        saved = foundry_account.read_json_credentials()
+        if saved is None:
+            saved = keys.legacy_credentials()
         key = saved.get("api_key")
         if responses_endpoint(saved.get("endpoint")) == responses_endpoint(endpoint):
             return key if valid_key(key) else None

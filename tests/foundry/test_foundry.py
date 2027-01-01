@@ -347,6 +347,43 @@ class FoundryTests(unittest.TestCase):
         self.assertEqual(azure.call_count, 1)
         self.assertFalse((self.root / ".local" / "foundry-firewall").exists())
 
+    def test_max_quota_skips_a_model_that_the_region_does_not_know(self):
+        azure = MaxQuotaAzure(MODELS)
+        flags = ("--max-quota", "--model", "gpt-nope", "--model", "luna=gpt-6-luna")
+        azure.catalog[0]["model"]["isDefaultVersion"] = True
+
+        status, output, _ = self.deploy(*flags, replies=azure)
+
+        self.assertEqual(status, 0, output)
+        self.assertIn("Skipping gpt-nope: Azure lists no such model", output)
+        self.assertEqual(azure.submitted_capacities, {"luna": 70})
+
+        # A fixed capacity is a promise for each model, so it stops.
+        fixed = ("--capacity", "5", *flags[1:])
+        status, output, az = self.deploy(*fixed, replies=azure)
+
+        self.assertEqual(status, 1)
+        self.assertIn("lists no such model in francecentral: gpt-nope", output)
+        self.assertEqual(az.call_count, 1)
+
+    def test_detection_uses_the_key_of_the_same_endpoint_also_from_a_script(self):
+        script = self.path.with_name("foundry.env.sh")
+        host = "https://my-foundry.openai.azure.com"
+        for saved, expected in ((host, "legacy"), ("https://x.example", None)):
+            script.write_text(
+                f"export AZURE_OPENAI_BASE_URL={saved}\n"
+                "export AZURE_OPENAI_API_KEY=legacy\n"
+            )
+            with (
+                self.subTest(saved),
+                mock.patch.object(
+                    transport, "request", side_effect=[account(), page()]
+                ),
+            ):
+                status, output = self.cli("sync-deployments", *ACCOUNT)
+                self.assertEqual(status, 0, output)
+                self.assertEqual(self.detect.call_args.args[2], expected)
+
     def test_a_subscription_name_must_match_exactly_one(self):
         named = {"displayName": "Dev", "subscriptionId": SUB}
 

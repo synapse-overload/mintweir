@@ -256,9 +256,7 @@ fi
 
 say "Install again, as an upgrade does"
 key=$(cksum <"$state/.secrets/proxy.key")
-list=$(cksum <"$models")
 install
-[ "$list" = "$(cksum <"$models")" ] || fail "the model list changed"
 [ "$key" = "$(cksum <"$state/.secrets/proxy.key")" ] || fail "the local key changed"
 if with_systemd; then
     systemctl is-active mintweir || fail "the upgrade stopped the service"

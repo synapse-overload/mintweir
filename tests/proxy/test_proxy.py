@@ -956,6 +956,7 @@ class ProxyTests(unittest.TestCase):
 
         self.assertEqual(result, 17)
         self.assertEqual(events, ["ready", "copilot", "stop"])
+        self.assertIn("Copilot uses its defaults: ", self.warnings())
         self.assertEqual(list(home.iterdir()), [])
         self.assertEqual(os.environ["COPILOT_PROVIDERS_CONFIG"], "unrelated.json")
 

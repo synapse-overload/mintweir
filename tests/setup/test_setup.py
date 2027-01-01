@@ -146,6 +146,9 @@ class SetupTestCase(unittest.TestCase):
         self.detect = self.enterContext(
             mock.patch.object(capabilities, "detect", return_value=[])
         )
+        self.wait = self.enterContext(
+            mock.patch.object(capabilities, "wait_until_admitted")
+        )
         self.port = free_port()
 
     def cli(self, *args):
@@ -234,6 +237,7 @@ class FlagTests(SetupTestCase):
 
         self.assertEqual(status, 0, output)
         self.assertEqual(self.detect.call_count, 2)
+        self.wait.assert_called_once_with(mock.ANY, KEYS["key1"], "astra")
         self.assertIn("Warning: something else", output)
         # The first refusal was expected, so it is not worth a warning.
         self.assertNotIn("refused by the firewall", output)

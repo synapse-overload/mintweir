@@ -16,6 +16,7 @@ from dataclasses import dataclass, replace
 from http.client import HTTPException
 import json
 import re
+import time
 from typing import Any, override
 import urllib.error
 import urllib.request
@@ -38,6 +39,8 @@ PROBES = ("minimal", "none")
 PROBE_OUTPUT_TOKENS = 16
 
 TIMEOUT_SECONDS = 30
+ADMISSION_SECONDS = 120
+ADMISSION_POLL_SECONDS = 10
 LARGEST_REPLY = 32 * 1024 * 1024
 
 # A model's name, whose case may differ, and its version.
@@ -46,6 +49,10 @@ type Key = tuple[str, str]
 
 class Undetected(Exception):
     """Says why something could not be detected."""
+
+
+class NotAdmitted(Undetected):
+    """The account's firewall refused this machine."""
 
 
 @dataclass(frozen=True)
@@ -88,11 +95,6 @@ def detect(
     # Deployments of the same model share the answer.
     by_model = {_key(row): row for row in rows}
     found = {model: _merged(listed.get(model), known.get(model)) for model in by_model}
-    asked = {
-        model: row
-        for model, row in by_model.items()
-        if found[model].reasoning is not False
-    }
 
     def ask(row: Row) -> tuple[str, ...] | Undetected:
         try:
@@ -100,10 +102,14 @@ def detect(
         except Undetected as error:
             return error
 
-    answers = azure.in_parallel(ask, asked.values()) if asked else []
-    for model, answer in zip(asked, answers, strict=True):
+    answers = azure.in_parallel(ask, by_model.values())
+    for model, answer in zip(by_model, answers, strict=True):
         if not isinstance(answer, Undetected):
-            found[model] = replace(found[model], reasoning_efforts=answer)
+            found[model] = replace(
+                found[model],
+                reasoning_efforts=answer,
+                reasoning=True if answer else found[model].reasoning,
+            )
         elif found[model].reasoning_efforts is None:
             name = by_model[model]["model"]
             warnings.append(f"Effort levels of {name} are unknown: {answer}.")
@@ -169,25 +175,25 @@ def _from_catalog(summary: dict[str, Any]) -> Capabilities:
     window = field(field(limits, "textLimits"), "inputContextWindow")
     output = field(field(limits, "textLimits"), "maxOutputTokens")
 
-    # The window holds the prompt and the output together.
+    # The window holds the prompt and the output together. The entry of gpt-5-codex
+    # gives the prompt alone, so its limit comes out too low, which is harmless.
     if type(window) is not int or type(output) is not int or not 0 < output < window:
         prompt = output = None
     else:
         prompt = window - output
 
     inputs = field(limits, "supportedInputModalities")
-    abilities = field(summary, "modelCapabilities")
-
-    def includes(values: Any, wanted: str) -> bool | None:
-        # Older versions have an empty list, which says nothing.
-        return wanted in values if isinstance(values, list) and values else None
+    listed = field(summary, "modelCapabilities")
+    # Many entries leave out abilities that the model has, so only one that is
+    # listed says anything.
+    abilities = listed if isinstance(listed, list) else []
 
     return Capabilities(
         max_prompt_tokens=prompt,
         max_output_tokens=output,
-        vision=includes(inputs, "image"),
-        tool_calls=includes(abilities, "tool-calling"),
-        reasoning=includes(abilities, "reasoning"),
+        vision="image" in inputs if isinstance(inputs, list) and inputs else None,
+        tool_calls="tool-calling" in abilities or None,
+        reasoning="reasoning" in abilities or None,
     )
 
 
@@ -220,6 +226,22 @@ def reasoning_efforts(
     raise Undetected("the model accepted every level that was tried")
 
 
+def wait_until_admitted(endpoint: str, key: str | None, deployment: str) -> None:
+    """Give a new firewall rule time to take effect."""
+    deadline = time.monotonic() + ADMISSION_SECONDS
+    while True:
+        try:
+            reasoning_efforts(endpoint, key, deployment)
+        except NotAdmitted:
+            if time.monotonic() >= deadline:
+                return
+        except Undetected:
+            return
+        else:
+            return
+        time.sleep(ADMISSION_POLL_SECONDS)
+
+
 def _named_efforts(reply: Reply) -> tuple[str, ...]:
     """Read the levels from a refusal such as: ... Supported values are: 'low'."""
     error = field(reply.document, "error")
@@ -235,9 +257,10 @@ def _named_efforts(reply: Reply) -> tuple[str, ...]:
                 return efforts
 
     if reply.status == 403 and "firewall" in text(message):
-        raise Undetected(
-            "the account's firewall does not admit this machine. Run 'mintweir "
-            "firewall --keep-existing', and sync again after a few minutes"
+        raise NotAdmitted(
+            "the account's firewall does not admit this machine. If it has no rule "
+            "yet, run 'mintweir firewall --keep-existing'. A new rule can take a few "
+            "minutes; then run 'mintweir sync-deployments'"
         )
     raise Undetected(f"Azure answered with HTTP {reply.status}")
 
